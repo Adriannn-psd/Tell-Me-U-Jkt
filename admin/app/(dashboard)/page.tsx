@@ -29,8 +29,6 @@ export default async function DashboardPage() {
     media,
     scans,
     radar,
-    uploadPending,
-    followPending,
   ] = await Promise.all([
     countRows("users"),
     countRows("users", (q) => q.eq("is_verified", true)),
@@ -51,37 +49,14 @@ export default async function DashboardPage() {
     countRows("dokumentasi_media"),
     countRows("ospek_scans"),
     countRows("radar_kampus_posts"),
-    countRows("dokumentasi_upload_requests", (q) => q.eq("status", "pending")),
-    countRows("user_follows", (q) => q.eq("status", "pending")),
   ]);
 
   /*
-    Tiga kelompok, bukan satu deret sebelas kartu. Sederet begitu membuat
-    "Permintaan upload: 0" — satu-satunya kartu yang artinya *kerjakan
-    sesuatu* — terlihat sama pentingnya dengan "Post radar kampus: 21" yang
-    cuma volume. Yang perlu ditindak naik ke atas dan disorot kalau > 0.
+    Dua kelompok, bukan satu deret sembilan kartu: "Pengguna" menjawab siapa yang
+    sudah bisa memakai fitur, "Konten" cuma volume. Keduanya untuk dibaca, bukan
+    ditindak — antrean persetujuan tidak dihitung di sini karena upload album dan
+    follow diputuskan pemiliknya masing-masing, bukan admin.
   */
-  const perluTindakan: Stat[] = [
-    {
-      label: "Permintaan upload album",
-      value: uploadPending,
-      note:
-        uploadPending === 0
-          ? "Tidak ada yang menunggu"
-          : "Menunggu disetujui pemilik album atau admin",
-      alertWhenPositive: true,
-    },
-    {
-      label: "Permintaan follow",
-      value: followPending,
-      note:
-        followPending === 0
-          ? "Tidak ada yang menunggu"
-          : "Menunggu dikonfirmasi akun tujuan",
-      alertWhenPositive: true,
-    },
-  ];
-
   const pengguna: Stat[] = [
     {
       label: "Pengguna terdaftar",
@@ -155,12 +130,6 @@ export default async function DashboardPage() {
           tidak ada cache. Terakhir dimuat {waktuMuat} WIB.
         </p>
       </div>
-
-      <StatSection
-        title="Perlu ditindak"
-        description="Antrean yang menunggu keputusan. Nol berarti tidak ada pekerjaan."
-        stats={perluTindakan}
-      />
 
       <StatSection
         title="Pengguna"

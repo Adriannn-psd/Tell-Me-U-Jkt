@@ -1,7 +1,6 @@
 import type { ResourceConfig, ResourceGroup } from "./types";
 import { eventsResource } from "./events";
 import { tasksResource } from "./tasks";
-import { ospekSheetsResource } from "./ospek_sheets";
 
 /**
  * Registry resource generik.
@@ -14,11 +13,16 @@ import { ospekSheetsResource } from "./ospek_sheets";
  * Konsekuensi kedua: tabel yang tidak terdaftar di sini tidak punya halaman.
  * `post_likes` sengaja tidak masuk — like karya tidak perlu diurus dari panel,
  * dan menghitung/menghapusnya satu-satu bukan pekerjaan admin.
+ *
+ * `ospek_sheets` juga sengaja tidak masuk. Barisnya cuma "kelas → ID spreadsheet"
+ * yang ditulis sendiri oleh web utama saat sheet-nya dibuat; menyuntingnya dari
+ * panel tidak pernah dibutuhkan, dan salah menulis ID justru membuat mutualan satu
+ * kelas berhenti tercatat tanpa error. ID-nya tetap terlihat (read-only) di
+ * halaman kelas, dan foto ospeknya diurus di `/foto-ospek`.
  */
 const list: ResourceConfig[] = [
   eventsResource,
   tasksResource,
-  ospekSheetsResource,
 ];
 
 export const resources: Record<string, ResourceConfig> = Object.fromEntries(
@@ -53,6 +57,7 @@ const BESPOKE: Partial<Record<ResourceGroup, { href: string; label: string }[]>>
     { href: "/prodi", label: "Program studi" },
     { href: "/kelas", label: "Kelas" },
   ],
+  dokumentasi: [{ href: "/foto-ospek", label: "Foto ospek" }],
 };
 
 /** Menu sidebar, dikelompokkan sama dengan grup skema. */
