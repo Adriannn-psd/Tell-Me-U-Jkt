@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Web admin adalah app Next.js sendiri dengan eslint config-nya sendiri.
+    "admin/**",
   ]),
 ]);
 
