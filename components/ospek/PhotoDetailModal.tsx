@@ -7,9 +7,72 @@ interface PhotoDetail {
   id: string;
   scannerName: string;
   scannedName: string;
+  scannerIg?: string;
   scannedIg?: string;
+  /** true = pemirsa yang memindai QR, false = QR pemirsa yang dipindai. */
+  iAmScanner?: boolean;
   photoUrl: string;
   createdAt: string;
+}
+
+/**
+ * Satu orang di panel info: perannya, namanya, dan Instagram-nya.
+ *
+ * Sebelumnya panel ini cuma menulis "A & B" dengan satu `@handle` menggantung di
+ * bawahnya, jadi tiga hal tidak terjawab: siapa yang memindai siapa, `@handle`
+ * itu milik yang mana, dan apakah itu username situs ini atau Instagram.
+ * Perannya sekarang jadi label, tiap nama membawa Instagram-nya sendiri, dan
+ * ikon + tautan instagram.com yang menjelaskan jenis handle-nya.
+ */
+function PersonRow({
+  role,
+  name,
+  instagram,
+  isMe,
+}: {
+  role: string;
+  name: string;
+  instagram?: string;
+  isMe?: boolean;
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <div className="w-10 h-10 rounded-full bg-[var(--color-brand-red)]/20 flex items-center justify-center shrink-0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 text-[var(--color-brand-red)]">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+          <circle cx="12" cy="7" r="4"/>
+        </svg>
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-[10px] text-[var(--color-text-2)] font-semibold uppercase tracking-wide">{role}</p>
+        <p className="text-white font-bold text-sm truncate">
+          {name}
+          {isMe && (
+            <span className="ml-1.5 align-middle text-[10px] font-bold uppercase tracking-wide text-[var(--color-text-3)] border border-white/15 rounded px-1.5 py-0.5">
+              Kamu
+            </span>
+          )}
+        </p>
+        {instagram ? (
+          <a
+            href={`https://instagram.com/${instagram}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-0.5 inline-flex items-center gap-1 text-[var(--color-brand-red)] text-xs font-medium hover:underline"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0">
+              <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
+              <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+              <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
+            </svg>
+            <span className="truncate">@{instagram}</span>
+          </a>
+        ) : (
+          <p className="mt-0.5 text-xs text-[var(--color-text-3)]">Instagram belum ditautkan</p>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function PhotoDetailModal({
@@ -96,24 +159,22 @@ export default function PhotoDetailModal({
       {/* Info Panel */}
       <div className="bg-[#111] border-t border-white/10 rounded-t-3xl px-6 pt-5 pb-8 space-y-4">
         
-        {/* Names */}
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-[var(--color-brand-red)]/20 flex items-center justify-center shrink-0">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 text-[var(--color-brand-red)]">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-              <circle cx="12" cy="7" r="4"/>
-            </svg>
-          </div>
-          <div className="min-w-0">
-            <p className="text-white font-bold text-sm truncate">{photo.scannerName} <span className="text-[var(--color-text-3)] font-normal">&</span> {photo.scannedName}</p>
-            {photo.scannedIg && (
-              <p className="text-[var(--color-brand-red)] text-xs font-medium">@{photo.scannedIg}</p>
-            )}
-          </div>
-        </div>
+        {/* Siapa mutualan dengan siapa, dan arahnya */}
+        <PersonRow
+          role="Memindai QR"
+          name={photo.scannerName}
+          instagram={photo.scannerIg}
+          isMe={photo.iAmScanner === true}
+        />
+        <PersonRow
+          role="Pemilik QR yang dipindai"
+          name={photo.scannedName}
+          instagram={photo.scannedIg}
+          isMe={photo.iAmScanner === false}
+        />
 
         {/* Date & Time */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center shrink-0">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 text-blue-400">
               <circle cx="12" cy="12" r="10"/>
@@ -121,6 +182,7 @@ export default function PhotoDetailModal({
             </svg>
           </div>
           <div>
+            <p className="text-[10px] text-[var(--color-text-2)] font-semibold uppercase tracking-wide">Waktu mutualan</p>
             <p className="text-white text-sm font-semibold">{formatDate(photo.createdAt)}</p>
             <p className="text-[var(--color-text-3)] text-xs">{formatTime(photo.createdAt)} WIB</p>
           </div>
