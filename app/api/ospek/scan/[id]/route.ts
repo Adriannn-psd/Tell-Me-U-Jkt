@@ -30,7 +30,18 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json({ success: false, error: "Scan tidak ditemukan" }, { status: 404 });
     }
 
-    // 2. Delete from Cloudinary if URL exists
+    // 2. Only the two people in the mutualan may delete it.
+    //
+    // Harus di sini, SEBELUM Cloudinary: kalau penjagaan ini ada di bawah,
+    // fotonya sudah hancur permanen sebelum permintaannya ditolak.
+    // scanner_id/scanned_id dan session.user.discordId ketiganya Discord ID,
+    // jadi dibandingkan langsung tanpa perlu resolve ke users.id.
+    const me = session.user.discordId;
+    if (scan.scanner_id !== me && scan.scanned_id !== me) {
+      return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
+    }
+
+    // 3. Delete from Cloudinary if URL exists
     if (scan.photo_url && scan.photo_url.includes("cloudinary.com")) {
       try {
         // Extract public_id from URL
@@ -46,7 +57,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       }
     }
 
-    // 3. Delete from database
+    // 4. Delete from database
     const { error: deleteError } = await supabase
       .from("ospek_scans")
       .delete()

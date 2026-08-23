@@ -1583,24 +1583,33 @@ Dua duplikasi yang tidak berbahaya tapi membingungkan:
 - Ada dua endpoint kolaborasi yang saling tumpang tindih: `PUT /api/posts/collab`
   dan `POST /api/posts/[id]/collab`. Halaman `/notifications` memakai yang kedua.
 
-### 6.9 `DELETE /api/ospek/scan/[id]` tidak memeriksa pemilik
+### 6.9 `DELETE /api/ospek/scan/[id]` tidak memeriksa pemilik — **sudah diperbaiki**
 
-Ini satu-satunya poin di §6 yang berkaitan dengan keamanan. Di
-`app/api/ospek/scan/[id]/route.ts`, setelah `auth()` memastikan pemanggil sudah
-login, route ini langsung:
+Ini satu-satunya poin di §6 yang berkaitan dengan keamanan, dan sekarang sudah
+ditutup. Dulu `app/api/ospek/scan/[id]/route.ts` mengambil `scanner_id` dan
+`scanned_id` tapi tidak pernah membandingkannya dengan `session.user.discordId`,
+jadi **siapa pun yang sudah login bisa menghapus baris mutualan milik orang lain**
+kalau tahu `id`-nya, sekaligus menghancurkan fotonya di Cloudinary secara
+permanen.
+
+Nomor bagian ini dipertahankan supaya rujukan lama tetap ketemu. Penjagaannya
+sekarang berada tepat setelah pemeriksaan "scan tidak ditemukan" dan **sebelum**
+`cloudinary.uploader.destroy()` — urutan itu bagian dari perbaikannya, karena
+kalau penjagaan ada di bawah, fotonya sudah hancur sebelum permintaannya ditolak:
 
 ```ts
-const { data: scan } = await supabase.from("ospek_scans")
-  .select("id, scanner_id, scanned_id, photo_url").eq("id", id).single();
-// … cloudinary.uploader.destroy(publicId) …
-const { error: deleteError } = await supabase.from("ospek_scans").delete().eq("id", id);
+const me = session.user.discordId;
+if (scan.scanner_id !== me && scan.scanned_id !== me) {
+  return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
+}
 ```
 
-`scan.scanner_id` dan `scan.scanned_id` diambil, tapi tidak pernah dibandingkan
-dengan `session.user.discordId`. Artinya **siapa pun yang sudah login bisa
-menghapus baris mutualan milik orang lain** kalau tahu `id`-nya, sekaligus
-menghancurkan fotonya di Cloudinary. Penghapusannya permanen. Perbaikannya satu
-baris: tolak dengan 403 kalau session bukan salah satu dari kedua ID itu.
+Perbandingan langsung sudah benar di sini: ketiga nilai itu Discord ID, jadi tidak
+perlu diterjemahkan ke `users.id` (beda dengan §6.5). Tampilan tidak berubah —
+papan hanya mengembalikan scan di mana pemanggil salah satu dari kedua pihak
+(`app/api/ospek/board/[kelas]/route.ts:38`), jadi tombol hapus di UI memang tidak
+pernah menunjuk baris orang lain; yang ditutup adalah pemanggilan langsung ke
+API-nya.
 
 ### 6.10 `GET /api/ospek/sheets` masih stub
 
