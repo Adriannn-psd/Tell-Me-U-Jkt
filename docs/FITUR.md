@@ -1455,6 +1455,9 @@ dugaan. Ini bukan daftar bug yang harus segera dikejar — beberapa memang masih
 prototipe yang sengaja belum disambung. Tujuannya supaya kamu tahu batas asli
 aplikasi ini saat menjelaskannya ke orang lain atau melanjutkan pengerjaannya.
 
+Poin yang sudah ditutup ditandai **sudah diperbaiki** di judulnya dan tetap
+memakai nomor aslinya, supaya rujukan dari luar dokumen ini tidak putus.
+
 ### 6.1 Dua halaman masih prototipe tampilan, belum tersambung ke database
 
 `/drop-memory` dan `/partner` kelihatan berfungsi penuh, tapi tidak ada satu pun
@@ -1550,13 +1553,24 @@ melakukan `supabase.from("profiles").upsert({...})` setiap kali karya dibuat,
 supaya baris `profiles` pasti ada sebelum insert karya. Satu tulis tambahan
 untuk setiap unggahan, dan dua tempat yang harus dijaga tetap sinkron.
 
-### 6.7 Video dokumentasi tercatat sebagai gambar
+### 6.7 Video dokumentasi tercatat sebagai gambar — **sudah diperbaiki**
 
-`app/api/dokumentasi/[id]/route.ts:287` menulis `media_type: "image"` secara
-hardcoded, termasuk untuk unggahan video. Jadi kolom itu tidak bisa dipakai
-untuk memisahkan video dari foto. Sekarang belum terasa karena tampilan
-memutuskan render dari URL Cloudinary, tapi filter "hanya video" tidak akan
-mungkin sebelum ini dibetulkan.
+Dulu `app/api/dokumentasi/[id]/route.ts` menulis `media_type: "image"` secara
+hardcoded, termasuk untuk unggahan video, jadi kolom itu tidak bisa dipakai untuk
+memisahkan video dari foto. Sekarang nilainya diambil dari `isVideo`
+(`mimeType.startsWith("video/")`) yang memang sudah dihitung di route yang sama.
+
+Nomor bagian ini dipertahankan supaya rujukan lama tetap ketemu. Tampilan tidak
+berubah: seluruh UI memutuskan render `<video>` atau `<img>` dari pola URL
+Cloudinary, tidak ada satu pun yang membaca `media_type`. Baris lama perlu
+di-backfill sekali dengan aturan yang sama:
+
+```sql
+update public.dokumentasi_media
+   set media_type = 'video'
+ where media_url ~* '\.(mp4|webm|ogg)$'
+    or media_url like '%/video/upload/%';
+```
 
 ### 6.8 Endpoint kembar
 
