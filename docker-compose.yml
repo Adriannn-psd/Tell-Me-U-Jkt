@@ -19,6 +19,31 @@ services:
       - webnet
       - edge
 
+  tellmeu-admin:
+    build:
+      # Context-nya ./admin, bukan root: panel ini punya package.json,
+      # node_modules, dan .dockerignore-nya sendiri.
+      context: ./admin
+      # Alasan yang sama dengan tellmeu-app: NEXT_PUBLIC_* ditanam saat build,
+      # jadi env_file di bawah tidak akan pernah mengisinya. Kalau salah satu
+      # kosong, panelnya jalan tapi login selalu gagal.
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+    container_name: tellmeu-admin
+    restart: always
+    # `expose`, BUKAN `ports`. Port yang dipublikasikan Docker tidak diblokir
+    # ufw (lihat catatan 9router di deploy/README.md), jadi `ports` akan membuat
+    # panel ini bisa dicapai lewat http://IP-VPS:PORT — tanpa TLS dan tanpa
+    # melewati basic_auth di Caddy.
+    expose:
+      - "3000"
+    env_file:
+      - .env
+    networks:
+      # Hanya edge: panel tidak perlu bicara dengan radar-scraper.
+      - edge
+
   radar-scraper:
     build:
       context: .
