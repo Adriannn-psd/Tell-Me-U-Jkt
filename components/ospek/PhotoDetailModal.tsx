@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "@/lib/toast";
 
 interface PhotoDetail {
@@ -45,7 +45,14 @@ function PersonRow({
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-[10px] text-[var(--color-text-2)] font-semibold uppercase tracking-wide">{role}</p>
-        <p className="text-white font-bold text-sm truncate">
+        {/*
+          Nama di sini TIDAK boleh dipotong. Di ubin galeri `truncate` masih wajar
+          — ubinnya kecil dan namanya cuma pengingat — tapi panel ini justru satu-
+          satunya tempat yang menjawab "siapa ini". Nama panjang seperti
+          "VERONICA STANDY CHRISTIANI" kena elipsis di kolom 360px, jadi biarkan
+          membungkus ke baris berikutnya.
+        */}
+        <p className="text-white font-bold text-sm break-words">
           {name}
           {isMe && (
             <span className="ml-1.5 align-middle text-[10px] font-bold uppercase tracking-wide text-[var(--color-text-3)] border border-white/15 rounded px-1.5 py-0.5">
@@ -65,7 +72,7 @@ function PersonRow({
               <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
               <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
             </svg>
-            <span className="truncate">@{instagram}</span>
+            <span className="break-all">@{instagram}</span>
           </a>
         ) : (
           <p className="mt-0.5 text-xs text-[var(--color-text-3)]">Instagram belum ditautkan</p>
@@ -86,6 +93,25 @@ export default function PhotoDetailModal({
 }) {
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  /*
+    Sekarang bentuknya popup di desktop, jadi dua kebiasaan popup harus ada:
+    Esc menutup, dan klik di luar kartunya menutup. Esc di-pasang di sini, bukan
+    di elemen overlay-nya, karena overlay-nya tidak pernah dapat fokus keyboard.
+
+    Kalau konfirmasi hapus sedang terbuka, Esc membatalkan konfirmasinya dulu —
+    supaya tidak ada jalur di mana satu tekan Esc menutup modal sementara jari
+    berikutnya sudah menuju "Ya, Hapus".
+  */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || deleting) return;
+      if (confirmDelete) setConfirmDelete(false);
+      else onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmDelete, deleting, onClose]);
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -121,11 +147,45 @@ export default function PhotoDetailModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/95 flex flex-col animate-in fade-in duration-200">
-      
+    /*
+      Di HP: satu layar penuh, foto di atas dan panel info sebagai lembar bawah.
+      Dari md: jadi dialog di tengah dengan lebar terbatas, foto di kiri dan
+      panel info sebagai kolom kanan yang bisa di-scroll sendiri. Sebelumnya
+      tata letak HP-nya dipakai apa adanya di desktop 1920px — fotonya melebar
+      sampai raksasa dan panel infonya jadi satu baris tipis selebar layar.
+
+      Latarnya gradien, bukan `bg-black/95`. Hitam rata membuat foto potret
+      (hampir semua foto ospek) mengapung di kotak hitam raksasa tanpa arah.
+      Gradiennya dibuat dari CSS murni, BUKAN dari fotonya sendiri yang di-blur:
+      `blur` pada gambar selebar layar adalah efek yang paling mahal di HP, dan
+      aturan `data-lowfx` di app/globals.css hanya mematikan `backdrop-filter`,
+      jadi bloom berbasis blur akan tetap jalan justru di HP yang paling lemah.
+
+      z-[70] harus di atas Sidebar (`fixed z-60`), dan <main> di app/ospek/page.tsx
+      tidak boleh membuat stacking context, kalau tidak angka ini tidak berarti apa-apa.
+    */
+    <div
+      className="fixed inset-0 z-[70] flex flex-col bg-gradient-to-b from-[#1b1b21] via-[#0c0c0f] to-black md:items-center md:justify-center md:p-8 animate-in fade-in duration-200"
+      onClick={(e) => {
+        // Hanya klik pada overlay-nya sendiri yang menutup; klik di dalam kartu
+        // ikut menggelembung ke sini dengan target !== currentTarget.
+        if (e.target === e.currentTarget && !deleting) onClose();
+      }}
+    >
+      {/* Sapuan merah tipis dari atas supaya latarnya punya arah, bukan cuma gelap rata. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-2/3 bg-[radial-gradient(70%_100%_at_50%_0%,rgba(229,39,31,0.16),transparent_70%)]"
+      />
+
+      <div className="relative flex flex-1 min-h-0 flex-col w-full md:flex-none md:flex-row md:h-[85vh] md:max-h-[820px] md:max-w-5xl md:overflow-hidden md:rounded-3xl md:border md:border-white/10 md:bg-gradient-to-b md:from-[#15151a] md:to-[#0b0b0d] md:shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)]">
+
+      {/* Kolom kiri (desktop) / bagian atas (HP): tombol tutup + foto */}
+      <div className="flex flex-1 min-h-0 min-w-0 flex-col">
+
       {/* Top bar */}
-      <div className="flex items-center justify-between px-5 pt-12 pb-3">
-        <button 
+      <div className="flex items-center justify-between px-5 pt-12 pb-3 md:px-4 md:pt-4">
+        <button
           onClick={onClose}
           className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center backdrop-blur-md text-white hover:bg-white/20 transition"
         >
@@ -138,12 +198,13 @@ export default function PhotoDetailModal({
       </div>
 
       {/* Photo */}
-      <div className="flex-1 flex items-center justify-center px-4 py-2 overflow-hidden">
+      <div className="flex-1 min-h-0 flex items-center justify-center px-4 py-2 overflow-hidden md:p-4 md:pt-0">
+
         {photo.photoUrl ? (
-          <img 
-            src={photo.photoUrl} 
+          <img
+            src={photo.photoUrl}
             alt={`${photo.scannerName} & ${photo.scannedName}`}
-            className="max-w-full max-h-full object-contain rounded-2xl"
+            className="max-w-full max-h-full object-contain rounded-2xl ring-1 ring-white/10 shadow-[0_25px_70px_-20px_rgba(0,0,0,0.95)]"
           />
         ) : (
           <div className="w-64 h-64 bg-[var(--color-surface)] rounded-2xl flex items-center justify-center">
@@ -156,8 +217,11 @@ export default function PhotoDetailModal({
         )}
       </div>
 
+      </div>
+
       {/* Info Panel */}
-      <div className="bg-[#111] border-t border-white/10 rounded-t-3xl px-6 pt-5 pb-8 space-y-4">
+      <div className="bg-gradient-to-b from-[#16161b] to-[#0f0f12] border-t border-white/10 rounded-t-3xl px-6 pt-5 pb-8 space-y-4 md:w-[360px] md:shrink-0 md:overflow-y-auto md:rounded-none md:border-t-0 md:border-l md:bg-none md:bg-[#101014] md:pb-6">
+
         
         {/* Siapa mutualan dengan siapa, dan arahnya */}
         <PersonRow
@@ -225,6 +289,8 @@ export default function PhotoDetailModal({
             </button>
           </div>
         )}
+      </div>
+
       </div>
     </div>
   );
