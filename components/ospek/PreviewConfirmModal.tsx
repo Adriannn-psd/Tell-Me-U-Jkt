@@ -123,7 +123,7 @@ export default function PreviewConfirmModal({
             disabled={isUploading}
             className="flex-1 bg-[var(--color-surface-2)] text-white font-bold py-3.5 rounded-xl hover:bg-[#2a2a30] transition border border-[var(--color-border-color)] disabled:opacity-50"
           >
-            Ulangi
+            Ulangi Foto
           </button>
           <button 
             onClick={handleSimpan}
