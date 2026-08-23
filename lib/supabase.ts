@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { canonicalProdi } from "@/lib/kelas";
 
 // Server-side Supabase client using service role key
 // This bypasses RLS and should ONLY be used in server-side code (API routes, auth callbacks)
@@ -95,12 +96,30 @@ export async function getUser(discordId: string): Promise<UserData | null> {
   return data as UserData;
 }
 
+/**
+ * Satu-satunya bentuk `prodi` yang boleh masuk kolom `users.prodi`.
+ *
+ * Ejaan yang dikenali dibawa ke nama resminya, jadi "Teknik Informasi" disimpan
+ * sebagai "Teknologi Informasi" — prodi yang sama, satu ejaan. Ini dipasang di
+ * titik tulisnya, bukan cuma di titik bacanya, karena kolom ini yang menentukan
+ * prefix kelas (`prefixForProdi()`): ejaan yang tidak dikenali membuat mahasiswa
+ * **tidak bisa memilih kelas sama sekali**, dan tanpa kelas seluruh fitur ospek
+ * terkunci untuknya.
+ *
+ * Yang tidak dikenali dibiarkan apa adanya, tidak ditebak dan tidak dikosongkan:
+ * nilai aneh harus tetap terlihat sebagai nilai aneh di panel admin.
+ */
+function normalizeProdi<T extends { prodi?: string | null }>(data: T): T {
+  if (!data.prodi) return data;
+  return { ...data, prodi: canonicalProdi(data.prodi) ?? data.prodi };
+}
+
 export async function upsertUser(userData: Partial<UserData> & { discord_id: string }) {
   const { data, error } = await supabase
     .from("users")
     .upsert(
       {
-        ...userData,
+        ...normalizeProdi(userData),
         updated_at: new Date().toISOString(),
       },
       { onConflict: "discord_id" }
@@ -145,7 +164,7 @@ export async function verifyUser(
   };
   
   if (prodi) {
-    updateData.prodi = prodi;
+    updateData.prodi = canonicalProdi(prodi) ?? prodi;
   }
 
   const { data, error } = await supabase

@@ -1,11 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Avatar from "@/components/Avatar";
 import ProfileLockOverlay, { useProfileCheck } from "@/components/ProfileLockOverlay";
 
-export default function PreviewConfirmModal({ 
-  onClose, 
+type ScannedOwner = {
+  discordId: string;
+  fullName: string;
+  username: string;
+  instagram: string;
+  prodi: string;
+  kelas: string;
+  avatarUrl: string;
+};
+
+export default function PreviewConfirmModal({
+  onClose,
   onRetake,
   scanSession
-}: { 
+}: {
   onClose: () => void,
   onRetake: () => void,
   scanSession: { scannedId: string, photoBase64: string }
@@ -14,6 +25,38 @@ export default function PreviewConfirmModal({
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState("");
   const { isComplete, missingInfo } = useProfileCheck();
+
+  // Isi QR cuma Discord ID, jadi siapa pemiliknya harus ditanyakan ke server.
+  const [owner, setOwner] = useState<ScannedOwner | null>(null);
+  const [ownerState, setOwnerState] = useState<"loading" | "ready" | "error">("loading");
+  const [ownerError, setOwnerError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setOwnerState("loading");
+    setOwnerError("");
+
+    fetch(`/api/ospek/user/${encodeURIComponent(scanSession.scannedId)}`, {
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success) {
+          setOwner(data.user as ScannedOwner);
+          setOwnerState("ready");
+        } else {
+          setOwnerError(data?.error || "Data pemilik QR tidak bisa dibaca");
+          setOwnerState("error");
+        }
+      })
+      .catch((err) => {
+        if (err?.name === "AbortError") return;
+        setOwnerError("Jaringan bermasalah, nama pemilik QR belum termuat");
+        setOwnerState("error");
+      });
+
+    return () => controller.abort();
+  }, [scanSession.scannedId]);
 
   const handleSimpan = () => {
     setIsUploading(true);
@@ -98,18 +141,76 @@ export default function PreviewConfirmModal({
           <div className="absolute inset-0 bg-white animate-[flash_0.8s_ease-out_forwards]" />
         </div>
 
-        {/* User Info Card */}
+        {/*
+          Kartu identitas pemilik QR.
+
+          Dulu isinya `scanSession.scannedId` mentah — 18 digit yang tidak bisa
+          dipakai siapa pun untuk memastikan QR-nya benar milik orang di foto.
+          Sekarang yang tampil nama lengkap + Instagram-nya, dan Discord ID-nya
+          hanya jadi cadangan kalau lookup-nya gagal.
+        */}
         <div className="bg-[var(--color-surface)] border border-[var(--color-border-color)] rounded-2xl p-5 mb-auto relative overflow-hidden">
           <div className="absolute top-0 right-0 w-24 h-24 bg-[var(--color-brand-red)] opacity-5 rounded-full blur-xl -mr-8 -mt-8"></div>
-          
-          <div className="flex items-start justify-between relative z-10">
-            <div>
-              <p className="text-[11px] text-[var(--color-text-2)] font-semibold mb-1 uppercase tracking-wide">ID Terscan</p>
-              <h3 className="text-xl font-bold text-white mb-1 truncate w-40">{scanSession.scannedId}</h3>
+
+          <div className="flex items-center gap-4 relative z-10">
+            <div className="w-12 h-12 shrink-0 rounded-full overflow-hidden bg-gradient-to-br from-[#10b981] to-[#047857] flex items-center justify-center text-white font-bold border-2 border-[var(--color-bg)] shadow-lg">
+              <Avatar
+                src={owner?.avatarUrl}
+                size={48}
+                alt={owner?.fullName || ""}
+                animate="always"
+                fallback={<span>{(owner?.fullName || "?").charAt(0).toUpperCase()}</span>}
+              />
             </div>
-            
-            <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#10b981] to-[#047857] flex items-center justify-center text-white font-bold border-2 border-[var(--color-bg)] shadow-lg">
-              {scanSession.scannedId.charAt(0).toUpperCase()}
+
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] text-[var(--color-text-2)] font-semibold mb-1 uppercase tracking-wide">
+                Mutualan dengan
+              </p>
+
+              {ownerState === "loading" ? (
+                <>
+                  <div className="h-5 w-40 max-w-full rounded bg-[var(--color-surface-2)] animate-pulse" />
+                  <div className="mt-2 h-3 w-24 rounded bg-[var(--color-surface-2)] animate-pulse" />
+                </>
+              ) : ownerState === "ready" && owner ? (
+                <>
+                  <h3 className="text-lg font-bold text-white leading-tight truncate">
+                    {owner.fullName || owner.username || scanSession.scannedId}
+                  </h3>
+
+                  {owner.instagram ? (
+                    <a
+                      href={`https://instagram.com/${owner.instagram}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 inline-flex items-center gap-1.5 text-[var(--color-brand-red)] text-xs font-semibold hover:underline"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0">
+                        <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
+                        <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                        <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
+                      </svg>
+                      <span className="truncate">@{owner.instagram}</span>
+                    </a>
+                  ) : (
+                    <p className="mt-1 text-xs text-[var(--color-text-3)]">Instagram belum ditautkan</p>
+                  )}
+
+                  {(owner.prodi || owner.kelas) && (
+                    <p className="mt-1.5 text-[11px] text-[var(--color-text-2)] truncate">
+                      {[owner.prodi, owner.kelas].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <h3 className="font-mono text-sm font-bold text-white leading-tight truncate">
+                    {scanSession.scannedId}
+                  </h3>
+                  <p className="mt-1 text-xs text-amber-400">{ownerError}</p>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -123,7 +224,7 @@ export default function PreviewConfirmModal({
             disabled={isUploading}
             className="flex-1 bg-[var(--color-surface-2)] text-white font-bold py-3.5 rounded-xl hover:bg-[#2a2a30] transition border border-[var(--color-border-color)] disabled:opacity-50"
           >
-            Ulangi
+            Ulangi Foto
           </button>
           <button 
             onClick={handleSimpan}

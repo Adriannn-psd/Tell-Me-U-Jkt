@@ -31,6 +31,17 @@ export default function OspekPage() {
   // Data for scan session
   const [scanSession, setScanSession] = useState<{scannedId: string, photoBase64: string} | null>(null);
 
+  /**
+   * Discord ID yang sudah di-scan dan sedang menunggu foto ulang.
+   *
+   * Terpisah dari `scanSession` karena keduanya hidup di waktu yang berbeda:
+   * `scanSession` butuh foto (dan dibuang saat "Ulangi"), sementara ID hasil
+   * scan-nya harus bertahan melewati pembukaan ulang scanner. Selalu `null`
+   * untuk scan baru — kalau tidak, modalnya melewati langkah QR padahal
+   * orangnya mau mutualan dengan teman lain.
+   */
+  const [retakeId, setRetakeId] = useState<string | null>(null);
+
   // Data for boards
   const [boards, setBoards] = useState<{ id: string, name: string, count: number }[]>([]);
   const [totalScanned, setTotalScanned] = useState(0);
@@ -76,6 +87,12 @@ export default function OspekPage() {
   const closeBoard = () => {
     setSelectedBoard(null);
     setCurrentView("dashboard");
+  };
+
+  /** Buka scanner. Tanpa argumen = scan baru, dengan argumen = ulangi fotonya saja. */
+  const openScanner = (retakeFor?: string) => {
+    setRetakeId(retakeFor ?? null);
+    setActiveModal("scanner");
   };
 
 
@@ -214,37 +231,44 @@ export default function OspekPage() {
               { id: "dummy4", name: "Desain Komunikasi Visual", count: 640 }
             ] : boards} 
             totalScanned={isGuest ? 3720 : totalScanned}
-            onOpenBoard={openBoard} 
-            onScan={() => setActiveModal("scanner")} 
+            onOpenBoard={openBoard}
+            onScan={() => openScanner()}
           />
         ) : currentView === "boardDetail" && selectedBoard ? (
           <BoardDetail 
-            board={boards.find(b => b.id === selectedBoard) || { id: selectedBoard, name: selectedBoard, count: 0 }} 
-            onScan={() => setActiveModal("scanner")} 
+            board={boards.find(b => b.id === selectedBoard) || { id: selectedBoard, name: selectedBoard, count: 0 }}
+            onScan={() => openScanner()}
           />
         ) : null}
       </main>
 
       {/* Modals */}
       {activeModal === "scanner" && (
-        <ScannerCameraModal 
-          onClose={() => setActiveModal(null)} 
+        <ScannerCameraModal
+          onClose={() => {
+            setActiveModal(null);
+            setRetakeId(null);
+          }}
+          initialScannedId={retakeId ?? undefined}
           onCapture={(scannedId, photoBase64) => {
+            setRetakeId(null);
             setScanSession({ scannedId, photoBase64 });
             setActiveModal("preview");
-          }} 
+          }}
         />
       )}
-      
+
       {activeModal === "preview" && scanSession && (
-        <PreviewConfirmModal 
+        <PreviewConfirmModal
           onClose={() => {
             setActiveModal(null);
             setScanSession(null);
-          }} 
+          }}
           onRetake={() => {
+            // Fotonya dibuang, ID hasil scan-nya dibawa ke scanner supaya
+            // langsung mendarat di kamera.
+            openScanner(scanSession.scannedId);
             setScanSession(null);
-            setActiveModal("scanner");
           }}
           scanSession={scanSession}
         />

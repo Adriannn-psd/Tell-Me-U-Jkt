@@ -1,5 +1,5 @@
-node_modules
-.next
+**/node_modules
+**/.next
 .git
 .github
 *.md
@@ -11,6 +11,10 @@ deploy
 scratch
 media_kampus
 ig_session_state.json
+
+# Web admin punya Dockerfile & build context sendiri (./admin). Image web utama
+# tidak memakai satu berkas pun dari sana.
+admin
 
 # Secrets must never be baked into the image. `COPY . .` would otherwise put
 # .env / .env.local into an image layer, readable via `docker history`.

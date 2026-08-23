@@ -161,9 +161,14 @@ export default function BoardDetail({
                 )}
               </div>
               <div className="text-center">
-                <p className="text-[11px] text-white font-bold truncate leading-tight">{friend.scannedName || friend.name}</p>
-                {friend.scannedIg && (
-                  <p className="text-[9px] text-[var(--color-brand-red)] font-medium truncate">@{friend.scannedIg}</p>
+                {/*
+                  Ubin memakai `friendName`/`friendIg` — lawan pemirsa. Sengaja
+                  bukan `scannedName`, yang sekarang berarti "yang di-scan" dan
+                  bisa jadi pemirsanya sendiri.
+                */}
+                <p className="text-[11px] text-white font-bold truncate leading-tight">{friend.friendName || friend.name}</p>
+                {friend.friendIg && (
+                  <p className="text-[9px] text-[var(--color-brand-red)] font-medium truncate">@{friend.friendIg}</p>
                 )}
               </div>
             </div>

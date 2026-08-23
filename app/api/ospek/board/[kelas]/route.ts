@@ -14,7 +14,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ kela
     // 1. Get all users in this kelas
     const { data: users, error: usersError } = await supabase
       .from("users")
-      .select("discord_id, full_name, avatar_url, instagram")
+      .select("discord_id, full_name, avatar_url, prodi, instagram")
       .eq("kelas", kelas);
 
     if (usersError) throw usersError;
@@ -60,22 +60,37 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ kela
       }
     }
 
-    // 4. Format for frontend - show the FRIEND'S info primarily
+    // 4. Format for frontend
+    //
+    // Dua sudut pandang dicampur di satu baris, dan itu harus dipisah tegas:
+    //
+    // - `scannerName`/`scannedName` menceritakan ARAH scan-nya (siapa memindai
+    //   QR siapa). Sebelumnya `scannedName` diisi dari `friend`, jadi begitu
+    //   pemirsanya justru yang dipindai, kedua nama itu jatuh ke orang yang
+    //   sama dan panel detailnya berbunyi "Rahmat & Rahmat".
+    // - `friendName`/`friendIg` menceritakan LAWAN pemirsa — itu yang dipakai
+    //   ubin galeri, karena di situ nama pemirsanya sendiri tidak berguna.
     const formattedScans = scans.map(scan => {
       const isIScanner = scan.scanner_id === myId;
       const friendId = isIScanner ? scan.scanned_id : scan.scanner_id;
-      
+
       const scanner = allUsersMap.get(scan.scanner_id);
       const scanned = allUsersMap.get(scan.scanned_id);
       const friend = allUsersMap.get(friendId);
-      
+
       return {
         id: scan.id,
-        // Optional: you can show both names, or just the friend's name. We'll show the friend's name for the thumbnail.
         name: `${scanner?.full_name || "?"} & ${scanned?.full_name || "?"}`,
+        // Arah scan — apa adanya, tanpa dibengkokkan ke sudut pandang pemirsa.
         scannerName: scanner?.full_name || scan.scanner_id,
-        scannedName: friend?.full_name || friendId, // In personal mode, this represents the friend!
-        scannedIg: friend?.instagram || "",
+        scannerIg: scanner?.instagram || "",
+        scannedName: scanned?.full_name || scan.scanned_id,
+        scannedIg: scanned?.instagram || "",
+        /** Supaya UI bisa menandai mana yang "Kamu" tanpa tahu Discord ID sendiri. */
+        iAmScanner: isIScanner,
+        // Lawan pemirsa.
+        friendName: friend?.full_name || friendId,
+        friendIg: friend?.instagram || "",
         avatar: friend?.avatar_url || "https://api.dicebear.com/7.x/avataaars/svg?seed=" + friendId,
         prodi: friend?.prodi || "",
         photoUrl: scan.photo_url || "",
