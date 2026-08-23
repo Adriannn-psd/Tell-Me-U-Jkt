@@ -1526,8 +1526,21 @@ tergantung tabel.
 Efek praktisnya: kamu tidak bisa mem-`join` bebas antar tabel ini, dan setiap
 query harus tahu persis kunci mana yang dipakai. Ini juga alasan beberapa route
 melakukan pencarian dua tahap (ambil UUID dulu dari Discord ID, baru query).
-Bukan bug yang bikin error hari ini, tapi sumber bug kalau nanti ada fitur baru
-yang menggabungkan keduanya.
+
+Percampuran ini pernah menelan satu fitur diam-diam: notifikasi balasan komentar
+mengambil `post_comments.user_id` (Discord ID) dan menuliskannya ke
+`notifications.recipient_id` yang bertipe `uuid`. Karena tipenya `uuid`, Postgres
+**menolak** barisnya — dan semua notifikasi untuk satu komentar dikirim dalam
+satu `.insert(array)` yang error-nya cuma di-`console.error`, jadi yang hilang
+bukan hanya notifikasi balasannya: membalas komentar sambil me-mention orang lain
+membuat notifikasi *mention*-nya ikut gagal tanpa jejak apa pun di UI. Sudah
+diperbaiki di `app/api/posts/[id]/comment/route.ts` dengan menerjemahkan Discord
+ID → `users.id` lebih dulu. Tidak ada data yang perlu dibersihkan: baris buruknya
+tidak pernah berhasil masuk.
+
+Skemanya sendiri masih bercampur, jadi kesalahan yang sama masih mungkin terjadi
+di kode baru: setiap kali sebuah `user_id` menyeberang dari satu tabel ke tabel
+lain, periksa dulu kunci mana yang dipakai kedua sisinya.
 
 ### 6.6 Tabel `posts` menunjuk ke `profiles`, bukan `users`
 
