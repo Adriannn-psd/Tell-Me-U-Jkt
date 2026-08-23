@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { supabase } from "@/lib/supabase";
 import { google } from "googleapis";
+import {
+  findRegisteredSheet,
+  rememberSheet,
+  spreadsheetUrl,
+  type SheetType,
+} from "@/lib/ospekSheets";
 
 const getAuthClient = () => {
   const oauth2Client = new google.auth.OAuth2(
@@ -49,10 +55,185 @@ async function getFileByName(drive: any, name: string, parentId: string) {
   return null;
 }
 
-// GET is no longer heavily used since we generate on the fly, but keep it just in case
-export async function GET(req: NextRequest) {
-  return NextResponse.json({ success: true, url: null });
+/** Cari folder TANPA membuatnya — dipakai jalur baca (GET), yang tidak boleh
+ *  meninggalkan folder kosong di Drive hanya karena halaman ospek dibuka. */
+async function findFolder(drive: any, name: string, parentId: string) {
+  const res = await drive.files.list({
+    q: `mimeType='application/vnd.google-apps.folder' and name='${name.replace(/'/g, "\\'")}' and '${parentId}' in parents and trashed=false`,
+    fields: "files(id, name)",
+    spaces: "drive",
+  });
+  return res.data.files?.[0]?.id ?? null;
 }
+
+/**
+ * Nama berkas + folder tujuan untuk satu ekspor.
+ *
+ * Dipakai dua arah: POST membuat folder yang belum ada (`create: true`), GET hanya
+ * menengok (`create: false`) dan menjawab `folderId: null` begitu satu tingkat
+ * folder tidak ditemukan. Keduanya WAJIB memakai fungsi yang sama — kalau nama
+ * berkasnya dihitung dua kali dengan aturan yang sedikit berbeda, GET akan
+ * melaporkan "belum ada" untuk spreadsheet yang sebenarnya ada, dan POST membuat
+ * yang kedua di sebelahnya.
+ */
+async function resolveTarget(
+  drive: any,
+  opts: {
+    type: SheetType;
+    value: string;
+    myName: string;
+    scannedProdi: string;
+    scannedKelas: string;
+    rootFolderId: string;
+    create: boolean;
+  }
+): Promise<{ sheetName: string; folderId: string | null }> {
+  const step = async (name: string, parentId: string | null) => {
+    if (!parentId) return null;
+    return opts.create
+      ? await getOrCreateFolder(drive, name, parentId)
+      : await findFolder(drive, name, parentId);
+  };
+
+  if (opts.type === "kelas") {
+    const prodiFolder = await step(opts.scannedProdi, opts.rootFolderId);
+    const kelasFolder = await step(opts.scannedKelas, prodiFolder);
+    return {
+      sheetName: `Mutualan Kelas - ${opts.value} (${opts.myName})`,
+      folderId: await step(opts.myName, kelasFolder),
+    };
+  }
+
+  if (opts.type === "prodi") {
+    const prodiFolder = await step(opts.scannedProdi, opts.rootFolderId);
+    return {
+      sheetName: `Mutualan Prodi - ${opts.value} (${opts.myName})`,
+      folderId: await step(opts.myName, prodiFolder),
+    };
+  }
+
+  return {
+    sheetName: `Ospek Mutualan - Gabungan (${opts.myName})`,
+    folderId: opts.rootFolderId,
+  };
+}
+
+/**
+ * Folder ekspor `kelas`/`prodi` bersarang di prodi & kelas TEMAN, bukan milik
+ * sendiri, dan itu dibaca dari scan pertama yang lolos saringan. Jadi jalur baca
+ * pun butuh daftar scan-nya untuk bisa menebak folder yang sama.
+ */
+async function scanContext(myId: string, type: SheetType, value: string) {
+  const { data: allScans } = await supabase
+    .from("ospek_scans")
+    .select("scanner_id, scanned_id, photo_url, created_at")
+    .or(`scanner_id.eq.${myId},scanned_id.eq.${myId}`)
+    .order("created_at", { ascending: true });
+
+  const scans = allScans ?? [];
+  const ids = [...new Set(scans.flatMap((s) => [s.scanner_id, s.scanned_id]).concat(myId))];
+  const { data: users } = await supabase
+    .from("users")
+    .select("discord_id, full_name, instagram, kelas, prodi")
+    .in("discord_id", ids);
+
+  const userMap = new Map((users ?? []).map((u) => [u.discord_id, u]));
+  const friendOf = (scan: { scanner_id: string; scanned_id: string }) =>
+    userMap.get(scan.scanner_id === myId ? scan.scanned_id : scan.scanner_id);
+
+  let filteredScans = scans;
+  if (type === "kelas") {
+    filteredScans = scans.filter((s) => friendOf(s)?.kelas === value);
+  } else if (type === "prodi") {
+    filteredScans = scans.filter((s) => {
+      const f = friendOf(s);
+      return f?.prodi === value || f?.kelas?.startsWith(value);
+    });
+  }
+
+  const firstFriend = filteredScans.length > 0 ? friendOf(filteredScans[0]) : null;
+  return {
+    filteredScans,
+    userMap,
+    scannedProdi: firstFriend?.prodi || value,
+    scannedKelas: firstFriend?.kelas || value,
+  };
+}
+
+/**
+ * GET: spreadsheet mana yang sudah pernah dibuat orang ini untuk tipe ini?
+ *
+ * Dulu ini stub yang selalu menjawab `url: null`, sehingga `checkSheet()` di
+ * BoardDetail tidak pernah menemukan apa pun dan tombolnya selamanya berbunyi
+ * "Export ke Sheets" — padahal cabang "Buka Sheet"-nya sudah ada di sana.
+ *
+ * Registry `ospek_user_sheets` dibaca lebih dulu (satu query, tanpa Google).
+ * Kalau kosong — misalnya spreadsheet-nya dibuat sebelum registry ini ada, atau
+ * SQL-nya belum dijalankan — Drive ditengok dengan nama & folder yang sama persis
+ * seperti saat pembuatan, lalu hasilnya dicatat supaya panggilan berikutnya murah.
+ */
+export async function GET(req: NextRequest) {
+  try {
+    const session = await auth();
+    if (!session?.user?.discordId) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+    const myId = session.user.discordId;
+    const myName = session.user.fullName || session.user.name || "Unknown User";
+
+    const typeParam = req.nextUrl.searchParams.get("type") || "gabungan";
+    if (typeParam !== "gabungan" && typeParam !== "kelas" && typeParam !== "prodi") {
+      return NextResponse.json({ success: false, error: "type tidak dikenal" }, { status: 400 });
+    }
+    const type: SheetType = typeParam;
+    const value = req.nextUrl.searchParams.get("value") || "";
+
+    const registered = await findRegisteredSheet(myId, type, value);
+    if (registered) {
+      return NextResponse.json({ success: true, url: spreadsheetUrl(registered) });
+    }
+
+    const rootFolderId = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
+    if (!rootFolderId || !process.env.GOOGLE_REFRESH_TOKEN) {
+      return NextResponse.json({ success: true, url: null });
+    }
+
+    const drive = google.drive({ version: "v3", auth: getAuthClient() });
+    const ctx = await scanContext(myId, type, value);
+    const target = await resolveTarget(drive, {
+      type,
+      value,
+      myName,
+      scannedProdi: ctx.scannedProdi,
+      scannedKelas: ctx.scannedKelas,
+      rootFolderId,
+      create: false,
+    });
+
+    const spreadsheetId = target.folderId
+      ? await getFileByName(drive, target.sheetName, target.folderId)
+      : null;
+
+    if (!spreadsheetId) {
+      return NextResponse.json({ success: true, url: null });
+    }
+
+    await rememberSheet({
+      discordId: myId,
+      type,
+      value,
+      spreadsheetId,
+      spreadsheetName: target.sheetName,
+    });
+    return NextResponse.json({ success: true, url: spreadsheetUrl(spreadsheetId) });
+  } catch (error) {
+    console.error("Sheets GET error:", error);
+    // Tombolnya tinggal jatuh ke mode "Export ke Sheets"; jangan sampai satu
+    // kegagalan Drive membuat papan kelasnya ikut gagal dimuat.
+    return NextResponse.json({ success: true, url: null });
+  }
+}
+
 
 // POST: Create or Update a spreadsheet for personal mutualan export
 export async function POST(req: NextRequest) {
@@ -131,24 +312,22 @@ export async function POST(req: NextRequest) {
     }
   
     // 2. Determine target folder and sheet name
-    let targetFolderId = rootFolderId;
-    let sheetName = `Ospek Mutualan - Gabungan (${myName})`;
-
-    if (type === "kelas") {
-      const targetProdiFolder = await getOrCreateFolder(drive, scannedProdi, rootFolderId);
-      const targetKelasFolder = await getOrCreateFolder(drive, scannedKelas, targetProdiFolder);
-      targetFolderId = await getOrCreateFolder(drive, myName, targetKelasFolder);
-      sheetName = `Mutualan Kelas - ${value} (${myName})`;
-    } else if (type === "prodi") {
-      const targetProdiFolder = await getOrCreateFolder(drive, scannedProdi, rootFolderId);
-      targetFolderId = await getOrCreateFolder(drive, myName, targetProdiFolder);
-      sheetName = `Mutualan Prodi - ${value} (${myName})`;
-    }
+    const target = await resolveTarget(drive, {
+      type: type as SheetType,
+      value: value || "",
+      myName,
+      scannedProdi,
+      scannedKelas,
+      rootFolderId,
+      create: true,
+    });
+    const targetFolderId = target.folderId!;
+    const sheetName = target.sheetName;
 
     // 3. Check if sheet already exists
     let spreadsheetId = await getFileByName(drive, sheetName, targetFolderId);
-    let spreadsheetUrl = "";
-    
+    let spreadsheetUrlValue = "";
+
     if (!spreadsheetId) {
       // 3.a. Create new spreadsheet
       const spreadsheet = await sheets.spreadsheets.create({
@@ -166,7 +345,7 @@ export async function POST(req: NextRequest) {
       });
 
       spreadsheetId = spreadsheet.data.spreadsheetId!;
-      spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
+      spreadsheetUrlValue = spreadsheetUrl(spreadsheetId);
       const actualSheetId = spreadsheet.data.sheets?.[0]?.properties?.sheetId || 0;
 
       // Move spreadsheet to the correct folder
@@ -234,13 +413,30 @@ export async function POST(req: NextRequest) {
         },
       });
     } else {
-      spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
+      spreadsheetUrlValue = spreadsheetUrl(spreadsheetId);
       // Clear old data to rewrite
       await sheets.spreadsheets.values.clear({
         spreadsheetId,
         range: "Data Mutualan!A2:F1000",
       });
     }
+
+    /*
+      Catat spreadsheet-nya SEBELUM barisnya ditulis.
+
+      Gunanya bukan cuma supaya tombolnya berubah jadi "Buka Sheet" saat halaman
+      dimuat lagi, tapi supaya /api/ospek/scan tahu ke mana foto berikutnya harus
+      ditambahkan. Tanpa baris registry ini, satu-satunya cara memperbarui
+      spreadsheet adalah menekan Export lagi — yang justru menghapus lalu menulis
+      ulang seluruh isinya.
+    */
+    await rememberSheet({
+      discordId: myId,
+      type: type as SheetType,
+      value: value || "",
+      spreadsheetId,
+      spreadsheetName: sheetName,
+    });
 
       if (filteredScans.length > 0) {
         // 1. Generate filenames for all scans
@@ -318,7 +514,7 @@ export async function POST(req: NextRequest) {
         });
       }
 
-    return NextResponse.json({ success: true, spreadsheetUrl });
+    return NextResponse.json({ success: true, spreadsheetUrl: spreadsheetUrlValue });
   } catch (error) {
     console.error("Sheets POST error:", error);
     return NextResponse.json({ success: false, error: "Gagal membuat spreadsheet. Pastikan Google API sudah diaktifkan." }, { status: 500 });

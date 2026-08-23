@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "@/lib/toast";
 import { openDeferredTab } from "@/lib/deferredTab";
 
@@ -23,6 +23,46 @@ export default function OspekDashboard({
    * sudah jadi adalah menekan Export lagi.
    */
   const [lastSheet, setLastSheet] = useState<{ label: string; url: string } | null>(null);
+
+  /**
+   * Spreadsheet yang SUDAH pernah dibuat, per tipe ekspor ("gabungan" atau
+   * "prodi-DKV"). Diisi dari `GET /api/ospek/sheets` saat halaman dibuka, jadi
+   * tombolnya berubah jadi tautan tanpa perlu menekan Export dulu.
+   *
+   * Ini yang membuat "sekali diklik, tombolnya mengarah ke spreadsheet-nya":
+   * menekan Export lagi bukan cuma mubazir, ia MENGHAPUS isi sheet-nya
+   * (`values.clear` A2:F1000 di route-nya) lalu menulis ulang dari awal —
+   * kolom tambahan atau catatan yang diisi tangan ikut hilang. Foto baru
+   * sekarang menyusul sendiri lewat langkah 6 di /api/ospek/scan.
+   */
+  const [sheets, setSheets] = useState<Record<string, string>>({});
+
+  const sheetKey = (type: "gabungan" | "prodi", value = "") =>
+    type === "prodi" ? `prodi-${value}` : "gabungan";
+
+  const loadSheet = async (type: "gabungan" | "prodi", value = "") => {
+    try {
+      const qs =
+        type === "prodi"
+          ? `?type=prodi&value=${encodeURIComponent(value)}`
+          : "?type=gabungan";
+      const res = await fetch(`/api/ospek/sheets${qs}`);
+      const data = await res.json();
+      if (res.ok && data.success && data.url) {
+        setSheets((prev) => ({ ...prev, [sheetKey(type, value)]: data.url }));
+      }
+    } catch {
+      // Tombolnya tinggal tetap "Export" — tidak ada yang perlu dikabarkan.
+    }
+  };
+
+  useEffect(() => {
+    loadSheet("gabungan");
+  }, []);
+
+  useEffect(() => {
+    if (filterProdi !== "all") loadSheet("prodi", filterProdi);
+  }, [filterProdi]);
 
   // Extract unique prodi from board names (kelas biasanya diawali singkatan prodi)
   const prodiList = useMemo(() => {
@@ -67,6 +107,7 @@ export default function OspekDashboard({
       const url = data.spreadsheetUrl || data.url;
       if (res.ok && data.success && url) {
         setLastSheet({ label, url });
+        setSheets((prev) => ({ ...prev, [sheetKey(type, value)]: url }));
         toast.success(
           tab.navigate(url)
             ? `Spreadsheet ${label} dibuka di tab baru.`
@@ -134,27 +175,36 @@ export default function OspekDashboard({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <h2 className="text-lg md:text-xl font-bold text-white">Papan Kelas / Prodi</h2>
               <div className="flex gap-2">
-                {filterProdi !== "all" && (
-                  <button 
-                    onClick={() => handleExport("prodi", filterProdi)}
+                {filterProdi !== "all" &&
+                  (sheets[sheetKey("prodi", filterProdi)] ? (
+                    <SheetLink href={sheets[sheetKey("prodi", filterProdi)]}>
+                      Buka Sheet {filterProdi}
+                    </SheetLink>
+                  ) : (
+                    <button
+                      onClick={() => handleExport("prodi", filterProdi)}
+                      disabled={isExporting !== null}
+                      className="text-xs md:text-sm font-bold px-3 py-2 md:px-4 md:py-2.5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border-color)] text-[var(--color-text-2)] hover:text-white transition disabled:opacity-50"
+                    >
+                      {isExporting === `prodi-${filterProdi}` ? "Mengekspor..." : `Export Prodi ${filterProdi}`}
+                    </button>
+                  ))}
+                {sheets.gabungan ? (
+                  <SheetLink href={sheets.gabungan}>Buka Spreadsheet</SheetLink>
+                ) : (
+                  <button
+                    onClick={() => handleExport("gabungan")}
                     disabled={isExporting !== null}
-                    className="text-xs md:text-sm font-bold px-3 py-2 md:px-4 md:py-2.5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border-color)] text-[var(--color-text-2)] hover:text-white transition disabled:opacity-50"
+                    className="text-xs md:text-sm font-bold px-3 py-2 md:px-4 md:py-2.5 rounded-xl bg-[var(--color-brand-red)] text-white hover:bg-red-600 transition disabled:opacity-50 flex items-center gap-1.5"
                   >
-                    {isExporting === `prodi-${filterProdi}` ? "Mengekspor..." : `Export Prodi ${filterProdi}`}
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 md:w-4 md:h-4">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                      <polyline points="7 10 12 15 17 10"/>
+                      <line x1="12" y1="15" x2="12" y2="3"/>
+                    </svg>
+                    {isExporting === "gabungan" ? "Mengekspor..." : "Export Semua"}
                   </button>
                 )}
-                <button 
-                  onClick={() => handleExport("gabungan")}
-                  disabled={isExporting !== null}
-                  className="text-xs md:text-sm font-bold px-3 py-2 md:px-4 md:py-2.5 rounded-xl bg-[var(--color-brand-red)] text-white hover:bg-red-600 transition disabled:opacity-50 flex items-center gap-1.5"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 md:w-4 md:h-4">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                    <polyline points="7 10 12 15 17 10"/>
-                    <line x1="12" y1="15" x2="12" y2="3"/>
-                  </svg>
-                  {isExporting === "gabungan" ? "Mengekspor..." : "Export Semua"}
-                </button>
               </div>
             </div>
             
@@ -267,5 +317,30 @@ export default function OspekDashboard({
       </div>
 
     </div>
+  );
+}
+
+/**
+ * Tombol yang sudah "terpakai": begitu satu tipe ekspor punya spreadsheet, tombolnya
+ * menjadi tautan ke sheet-nya, bukan tombol yang membuat ulang. Menekan Export lagi
+ * bukan cuma mubazir — route-nya menghapus A2:F1000 lalu menulis ulang, jadi kolom
+ * atau catatan tambahan yang diisi tangan ikut hilang.
+ */
+function SheetLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex items-center gap-1.5 text-xs md:text-sm font-bold px-3 py-2 md:px-4 md:py-2.5 rounded-xl border border-[#0f9d58]/40 bg-[#0f9d58]/15 text-[#3ddc84] hover:bg-[#0f9d58]/25 transition"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="8" y1="13" x2="16" y2="13"/>
+        <line x1="8" y1="17" x2="16" y2="17"/>
+      </svg>
+      {children}
+    </a>
   );
 }
