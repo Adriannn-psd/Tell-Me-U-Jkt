@@ -997,6 +997,14 @@ dikumpulkan dulu, baru dikirim sekaligus sebagai `details[]` dengan status
 | 5 | Tahun ajaran | `raw_text` memuat "2026" atau "2027" |
 | 6 | Jurusan cocok prodi Discord | `jurusanMatchesProdi()` dengan tabel alias (DKV/TI/IF/SI/TT) dan pencocokan `\b…\b` |
 
+Tabel alias itu **satu** (`PRODI_ALIASES`), dipakai dua arah oleh
+`officialProdi()`: menyimpulkan prodi dari jurusan di SKL, dan memeriksa jurusan
+itu cocok dengan prodi yang sudah tercatat. Dulu ada dua salinan yang cuma beda
+huruf besar-kecil kuncinya, jadi setiap ejaan baru harus ditambahkan dua kali dan
+sekali lupa berarti cuma satu arah yang tahu. `"teknik informasi"` termasuk di
+daftar **Teknologi Informasi** — itu nama lain untuk prodi yang sama, bukan prodi
+keenam, dan ada baris `users` yang benar-benar memakainya.
+
 Ada satu pengaman tambahan: kalau `users.kelas` sudah terkunci,
 `prodiForKelas(kelas)` menurunkan prodi dari prefix kelas, dan SKL berprodi lain
 langsung ditolak dengan pesan yang menyebut kelas terkuncinya plus saran
@@ -1034,6 +1042,12 @@ Urutan pemeriksaan di server:
 4. `user.kelas` sudah ada → **409** beserta nilai kelasnya. Ini jalur cepat:
    ditolak sebelum menyentuh DB lagi.
 5. `prefixForProdi(user.prodi)` kosong → 400 "Prodi kamu belum terdeteksi".
+   Pengenalan prodinya berbasis substring (`"sistem informasi"`,
+   `"teknologi informasi"`, `"teknik informasi"`, `"informatika"`, `"desain"`/
+   `"dkv"`, `"telekomunikasi"`), jadi ejaan lain untuk prodi yang sama tetap
+   dapat prefix. Ini bukan kenyamanan: nilai yang tidak dikenali membuat langkah
+   ini **jalan buntu permanen** — mahasiswa yang sudah terverifikasi pun tidak
+   bisa memilih kelas, dan tanpa kelas seluruh fitur ospek terkunci untuknya.
 6. `isValidKelasYear(tahun)` → 400 kalau tidak valid.
 7. `normalizeSegment(nomor)`: tidak boleh kosong, panjang ≤
    `KELAS_TAIL_MAX_LENGTH`.
