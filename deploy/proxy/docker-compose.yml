@@ -16,9 +16,17 @@ services:
     # punya .env compose tetap boleh start — Caddyfile sudah menyimpan hash
     # buangan sebagai default, sehingga panel admin terkunci total tapi domain
     # lain tetap hidup.
+    #
+    # `format: raw` WAJIB, bukan gaya. Hash bcrypt berisi `$` sebagai pemisah
+    # ($2a$14$...), dan format env_file default memperlakukannya sebagai rujukan
+    # variabel: `$14` dan `$luKj9ox...` diganti string kosong, jadi hash 60 huruf
+    # sampai ke Caddy tinggal 49 huruf. Akibatnya tidak terlihat sebagai error —
+    # container start normal, tapi password yang benar selalu ditolak. `raw`
+    # meneruskan nilainya apa adanya.
     env_file:
       - path: .env
         required: false
+        format: raw
     ports:
       - "80:80"
       - "443:443"

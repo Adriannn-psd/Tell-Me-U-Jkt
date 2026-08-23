@@ -94,9 +94,12 @@ Prasyarat sekali saja:
    docker run --rm caddy:2-alpine caddy hash-password --plaintext 'PASSWORD-ANDA'
    ```
 
-   Simpan hasilnya sebagai `ADMIN_BASIC_AUTH_HASH=...`. Kalau file ini tidak ada,
-   Caddy tetap start dan domain lain tetap hidup — Caddyfile memakai hash buangan
-   sebagai default, jadi panelnya cuma terkunci total.
+   Simpan hasilnya sebagai `ADMIN_BASIC_AUTH_HASH=...`, tanpa tanda kutip.
+   Compose membacanya dengan `format: raw` supaya `$` di dalam hash tidak
+   diperlakukan sebagai nama variabel — tanpa itu hash-nya terpotong diam-diam
+   dan password yang benar selalu ditolak. Kalau file ini tidak ada, Caddy tetap
+   start dan domain lain tetap hidup — Caddyfile memakai hash buangan sebagai
+   default, jadi panelnya cuma terkunci total.
 
 Deploy:
 
