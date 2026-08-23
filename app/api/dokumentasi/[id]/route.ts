@@ -284,7 +284,7 @@ export async function POST(
         event_id: eventId,
         user_id: dbUser.id,
         media_url: photoUrl,
-        media_type: "image",
+        media_type: isVideo ? "video" : "image",
         drive_file_id: driveFileId
       })
       .select()
