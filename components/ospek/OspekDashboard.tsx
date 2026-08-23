@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { toast } from "@/lib/toast";
+import { openDeferredTab } from "@/lib/deferredTab";
 
 export default function OspekDashboard({ 
   boards, 
@@ -15,6 +16,13 @@ export default function OspekDashboard({
   const [filterProdi, setFilterProdi] = useState("all");
   const [sortBy, setSortBy] = useState<"most" | "least" | "az">("most");
   const [isExporting, setIsExporting] = useState<string | null>(null);
+
+  /**
+   * Hasil export terakhir. Disimpan supaya spreadsheet-nya tetap bisa dibuka
+   * walau tab otomatisnya diblokir — tanpa ini, satu-satunya jalan ke sheet yang
+   * sudah jadi adalah menekan Export lagi.
+   */
+  const [lastSheet, setLastSheet] = useState<{ label: string; url: string } | null>(null);
 
   // Extract unique prodi from board names (kelas biasanya diawali singkatan prodi)
   const prodiList = useMemo(() => {
@@ -44,6 +52,9 @@ export default function OspekDashboard({
   }, [boards, filterProdi, sortBy]);
 
   const handleExport = async (type: "gabungan" | "prodi", value: string = "") => {
+    // Dibuka di sini, bukan setelah `await` di bawah — lihat lib/deferredTab.ts.
+    const tab = openDeferredTab("Menyiapkan spreadsheet…");
+    const label = type === "prodi" ? `Prodi ${value}` : "Semua kelas";
     try {
       setIsExporting(type === "prodi" ? `prodi-${value}` : "gabungan");
       const res = await fetch("/api/ospek/sheets", {
@@ -51,15 +62,23 @@ export default function OspekDashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type, value }),
       });
-      
+
       const data = await res.json();
-      if (res.ok && data.success && data.spreadsheetUrl) {
-        window.open(data.spreadsheetUrl, "_blank");
+      const url = data.spreadsheetUrl || data.url;
+      if (res.ok && data.success && url) {
+        setLastSheet({ label, url });
+        toast.success(
+          tab.navigate(url)
+            ? `Spreadsheet ${label} dibuka di tab baru.`
+            : `Spreadsheet ${label} sudah jadi — klik "Buka spreadsheet" di bawah.`
+        );
       } else {
+        tab.cancel();
         toast.error(data.error || "Gagal meng-export data. Pastikan Google API sudah dikonfigurasi.");
       }
     } catch (err) {
       console.error("Export error", err);
+      tab.cancel();
       toast.error("Terjadi kesalahan saat menghubungi server.");
     } finally {
       setIsExporting(null);
@@ -163,10 +182,37 @@ export default function OspekDashboard({
                 <option value="az">A-Z</option>
               </select>
             </div>
+
+            {/*
+              Tautan cadangan ke hasil export terakhir. Tab otomatis bisa
+              diblokir browser (atau ditutup pengguna), dan tanpa tautan ini
+              spreadsheet yang sudah jadi jadi tidak bisa dijangkau.
+            */}
+            {lastSheet && (
+              <a
+                href={lastSheet.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 self-start rounded-xl border border-[#0f9d58]/40 bg-[#0f9d58]/10 px-3 py-2 text-xs md:text-sm font-bold text-[#3ddc84] hover:bg-[#0f9d58]/20 transition"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <line x1="8" y1="13" x2="16" y2="13"/>
+                  <line x1="8" y1="17" x2="16" y2="17"/>
+                </svg>
+                Buka spreadsheet {lastSheet.label}
+              </a>
+            )}
           </div>
 
-          {/* Grid of Boards */}
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-5 mb-8">
+          {/*
+            Jumlah kolom mengikuti lebar yang tersedia, bukan angka tetap per
+            breakpoint. `xl:grid-cols-4` dulu memaksa empat kolom di kolom kanan
+            yang lebarnya cuma ~640px, jadi ubinnya menyusut ke ~144px dan nama
+            kelas seperti "JS1DKV-26-REG-03" terpotong dua baris di kartu sempit.
+          */}
+          <div className="grid grid-cols-2 md:grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3 md:gap-5 mb-8">
             {filteredAndSorted.map(board => (
               <div 
                 key={board.id}
@@ -197,8 +243,13 @@ export default function OspekDashboard({
         </div>
       </div>
 
-      {/* Floating Action Button for Scanning (Mobile Only) */}
-      <div className="fixed bottom-24 md:bottom-12 left-1/2 -translate-x-1/2 z-10 lg:hidden">
+      {/*
+        FAB scan, hanya sampai sebelum lg — di lg ke atas tombol scan-nya sudah
+        ada di kolom kiri. Dari md sidebar 260px sudah muncul, jadi `left-1/2`
+        yang mengukur viewport meletakkannya 130px terlalu ke kiri dari tengah
+        area isi.
+      */}
+      <div className="fixed bottom-24 md:bottom-12 left-1/2 md:left-[calc(50%+130px)] -translate-x-1/2 z-10 lg:hidden">
         <button 
           onClick={onScan}
           className="w-16 h-16 bg-[var(--color-brand-red)] text-white rounded-full flex items-center justify-center shadow-[0_8px_30px_rgba(229,39,31,0.6)] hover:scale-105 active:scale-95 transition-transform border-4 border-[var(--color-bg)]"

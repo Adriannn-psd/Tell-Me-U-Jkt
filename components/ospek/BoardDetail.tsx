@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import PhotoDetailModal from "./PhotoDetailModal";
 import { toast } from "@/lib/toast";
+import { openDeferredTab } from "@/lib/deferredTab";
 
 export default function BoardDetail({ 
   board, 
@@ -47,6 +48,9 @@ export default function BoardDetail({
   };
 
   const handleCreateSheet = async () => {
+    // Dibuka sebelum `await`, kalau tidak browser memblokirnya sebagai popup —
+    // lihat lib/deferredTab.ts.
+    const tab = openDeferredTab("Menyiapkan spreadsheet…");
     setCreatingSheet(true);
     try {
       const res = await fetch("/api/ospek/sheets", {
@@ -57,12 +61,20 @@ export default function BoardDetail({
       const data = await res.json();
       const finalUrl = data.spreadsheetUrl || data.url;
       if (res.ok && data.success && finalUrl) {
+        // Tombolnya berganti jadi "Buka Sheet" setelah ini, jadi sheet-nya tetap
+        // terjangkau walau tab otomatisnya diblokir.
         setSheetUrl(finalUrl);
-        window.open(finalUrl, "_blank");
+        toast.success(
+          tab.navigate(finalUrl)
+            ? "Spreadsheet dibuka di tab baru."
+            : 'Spreadsheet sudah jadi — klik "Buka Sheet".'
+        );
       } else {
+        tab.cancel();
         toast.error(data.error || "Gagal membuat spreadsheet");
       }
     } catch {
+      tab.cancel();
       toast.error("Terjadi kesalahan jaringan");
     } finally {
       setCreatingSheet(false);
@@ -76,7 +88,13 @@ export default function BoardDetail({
 
   return (
     <>
-      <div className="px-5 md:px-0 pt-6 pb-28 w-full animate-in fade-in slide-in-from-right-4 duration-300 min-h-screen">
+      {/*
+        Padding-nya disamakan dengan OspekDashboard (`px-5 md:px-8 lg:px-10`).
+        Sebelumnya `md:px-0`: di desktop judul kelas menempel ke tepi kotak isi,
+        tidak sejajar dengan judul di header, dan di lebar ~1440px cuma berjarak
+        20px dari sidebar.
+      */}
+      <div className="px-5 md:px-8 lg:px-10 pt-6 pb-28 w-full animate-in fade-in slide-in-from-right-4 duration-300 min-h-screen">
       {/* Header Info */}
       <div className="flex items-start justify-between mb-8">
         <div>
@@ -139,7 +157,7 @@ export default function BoardDetail({
           <p className="text-[var(--color-text-2)] text-sm">Memuat data...</p>
         </div>
       ) : scannedFriends.length > 0 ? (
-        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
           {scannedFriends.map((friend, i) => (
             <div 
               key={friend.id} 
@@ -188,8 +206,8 @@ export default function BoardDetail({
         </div>
       )}
 
-      {/* Floating Action Button */}
-      <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-10">
+      {/* FAB. `left-1/2` mengukur viewport, jadi dari md perlu digeser setengah sidebar. */}
+      <div className="fixed bottom-8 left-1/2 md:left-[calc(50%+130px)] -translate-x-1/2 z-10">
         <button 
           onClick={onScan}
           className="w-16 h-16 bg-[var(--color-brand-red)] text-white rounded-full flex items-center justify-center shadow-[0_8px_30px_rgba(229,39,31,0.6)] hover:scale-105 active:scale-95 transition-transform border-4 border-[var(--color-bg)]"

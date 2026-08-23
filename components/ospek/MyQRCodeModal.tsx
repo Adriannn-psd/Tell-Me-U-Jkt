@@ -14,7 +14,8 @@ export default function MyQRCodeModal({
   initial: string
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-5">
+    // z-[70], bukan z-50: Sidebar `fixed z-60` menimpa 260px kirinya di desktop.
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-5">
       {/* Backdrop */}
       <div 
         className="absolute inset-0 bg-black/80 backdrop-blur-sm"
