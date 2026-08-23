@@ -58,7 +58,6 @@ export default async function KelasListPage() {
             label: "Sheet ospek terdaftar",
             value: rows.filter((r) => r.spreadsheetId).length,
             note: `${nf(belumAdaSheet.length)} kelas aktif belum punya sheet`,
-            href: "/ospek_sheets",
           },
           {
             label: "Kelas tanpa anggota",
