@@ -107,8 +107,15 @@ export default function PreviewConfirmModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[var(--color-bg)] animate-in fade-in duration-200">
-      
+    /*
+      Sama seperti ScannerCameraModal: dari md dibatasi jadi kartu berlebar tetap.
+      Fotonya `aspect-[3/4]` selebar induknya, jadi tanpa batas ini di layar
+      1920px pratinjaunya jadi 1920×2560 dan tombol Simpan-nya terdorong jauh di
+      bawah lipatan. z-[70] supaya tidak ditimpa Sidebar (`fixed z-60`).
+    */
+    <div className="fixed inset-0 z-[70] flex flex-col bg-[var(--color-bg)] md:items-center md:justify-center md:bg-black/95 md:p-8 animate-in fade-in duration-200">
+      <div className="flex flex-1 min-h-0 w-full flex-col md:flex-none md:h-[85vh] md:max-h-[840px] md:w-[440px] md:overflow-hidden md:rounded-3xl md:border md:border-white/10 md:bg-[var(--color-bg)]">
+
       {/* Top Bar */}
       <div className="flex items-center justify-between px-5 pt-10 pb-4">
         <button 
@@ -259,6 +266,7 @@ export default function PreviewConfirmModal({
           100% { opacity: 0; }
         }
       `}} />
+      </div>
     </div>
   );
 }
