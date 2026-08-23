@@ -182,19 +182,22 @@ export default async function KelasDetailPage({ params }: Props) {
         ]}
       />
 
+      {/*
+        Kartu ini read-only sekarang. Baris `ospek_sheets` ditulis sendiri oleh web
+        utama saat sheet-nya dibuat, dan tidak ada gunanya disunting dari sini:
+        salah satu karakter di ID-nya membuat `appendToSheet()` gagal diam-diam,
+        jadi satu kelas berhenti tercatat tanpa satu pun pesan error. Aksinya
+        diarahkan ke galeri fotonya — itu yang benar-benar diurus dari panel.
+      */}
       <Card
         title="Spreadsheet ospek"
-        description="Dipakai web utama untuk mencatat setiap mutualan baru ke Google Sheets."
+        description="Dipakai web utama untuk mencatat setiap mutualan baru ke Google Sheets. Barisnya dibuat otomatis dari web utama, bukan dari panel ini."
         action={
           <Link
-            href={
-              row.spreadsheetId
-                ? `/ospek_sheets/${encodeURIComponent(kelas)}`
-                : "/ospek_sheets/new"
-            }
+            href={`/foto-ospek/${encodeURIComponent(kelas)}`}
             className="text-sm text-brand hover:underline"
           >
-            {row.spreadsheetId ? "Sunting baris sheet →" : "Daftarkan sheet →"}
+            Lihat foto ospek kelas ini →
           </Link>
         }
       >

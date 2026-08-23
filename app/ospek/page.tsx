@@ -201,7 +201,18 @@ export default function OspekPage() {
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-[1400px] mx-auto flex flex-col relative z-0 md:pl-[260px] pb-24 md:pb-10">
+      {/*
+        `relative` tanpa z-index disengaja. Dulu `relative z-0`, dan itu membuat
+        <main> jadi stacking context sendiri: PhotoDetailModal di dalamnya —
+        `fixed inset-0 z-[70]` — ikut terkurung di z-index 0, jadi Sidebar
+        (`fixed z-60`, di luar main) menimpa 260px kiri modalnya di desktop.
+        `relative`-nya sendiri masih dipakai overlay mode tamu di bawah.
+
+        max-w + mx-auto + md:pl-[260px] terlihat seperti offset ganda, tapi tidak:
+        karena `pl`-nya persis selebar sidebar, isinya justru berakhir tepat di
+        tengah area di samping sidebar.
+      */}
+      <main className="flex-1 w-full max-w-[1400px] mx-auto flex flex-col relative md:pl-[260px] pb-24 md:pb-10">
         {isGuest && (
           <div 
             className="absolute inset-0 z-40 bg-black/40 cursor-pointer"

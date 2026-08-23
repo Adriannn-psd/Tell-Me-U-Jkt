@@ -134,8 +134,17 @@ export default function ScannerCameraModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black flex flex-col animate-in fade-in zoom-in-95 duration-200">
-      
+    /*
+      Dari md dibatasi jadi kartu setinggi layar dengan lebar tetap. Kamera
+      `object-cover` yang dibiarkan selebar 1920px memperbesar wajah orang sampai
+      tidak wajar dan kotak pemandu QR 256px-nya jadi titik kecil di tengah.
+
+      z-[70] karena Sidebar `fixed z-60`: dengan z-50 lama, sidebar menimpa 260px
+      kiri kamera di desktop.
+    */
+    <div className="fixed inset-0 z-[70] bg-black md:bg-black/95 flex flex-col md:items-center md:justify-center md:p-8 animate-in fade-in zoom-in-95 duration-200">
+      <div className="relative flex flex-1 min-h-0 w-full flex-col overflow-hidden md:flex-none md:h-[85vh] md:max-h-[840px] md:w-[440px] md:rounded-3xl md:border md:border-white/10 md:bg-black">
+
       {/* Top Bar */}
       <div className="flex items-center justify-between px-6 pt-12 pb-4 absolute top-0 w-full z-10 bg-gradient-to-b from-black/80 to-transparent">
         <button 
@@ -219,7 +228,7 @@ export default function ScannerCameraModal({
       </div>
 
       {/* Bottom Controls */}
-      <div className="h-40 bg-black flex items-center justify-center relative z-10">
+      <div className="h-40 shrink-0 bg-black flex items-center justify-center relative z-10">
         {phase === "camera" && (
           <div className="flex items-center gap-12">
             {/* Flash Toggle */}
@@ -273,6 +282,7 @@ export default function ScannerCameraModal({
           100% { top: 90%; opacity: 0; }
         }
       `}} />
+      </div>
     </div>
   );
 }
