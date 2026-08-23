@@ -6,6 +6,29 @@ tellmeujkt.web.id {
     reverse_proxy tellmeu-web:3000
 }
 
+# Panel admin. Dua kunci berlapis, dan yang di sini adalah kunci LUAR: tanpa
+# lolos basic_auth, permintaan tidak pernah sampai ke Next.js — halaman login
+# tidak terlihat, Server Action tidak bisa di-POST, dan rate limit Supabase Auth
+# tidak terkuras percobaan orang lain. Kunci dalamnya Supabase Auth + allowlist
+# `admin_users`, lihat admin/lib/dal.ts.
+#
+# Nama host-nya bukan pengaman. Setiap sertifikat yang diterbitkan Caddy
+# diumumkan ke Certificate Transparency log, jadi nama host apa pun bisa
+# ditemukan siapa pun di crt.sh beberapa menit setelah dipakai. Yang menahan
+# adalah dua kunci itu, bukan nama yang susah ditebak.
+#
+# Hash-nya datang dari deploy/proxy/.env (tidak masuk git — repo ini publik, dan
+# bcrypt yang terbit bisa di-brute-force offline). Nilai default di bawah adalah
+# bcrypt dari string acak yang dibuang: kalau .env hilang, Caddy tetap start dan
+# domain lain tetap hidup — hanya panel ini yang tidak bisa dimasuki siapa pun.
+# Tanpa default, Caddyfile-nya gagal di-parse dan SELURUH domain di VPS ini mati.
+imin.tellmeujkt.web.id {
+    basic_auth {
+        ospek {$ADMIN_BASIC_AUTH_HASH:$2a$14$2KYfzN3NrYJT3YqpJP4ueOolZyr/7mtw1i/3aksU8Xij1qL45yb5.}
+    }
+    reverse_proxy tellmeu-admin:3000
+}
+
 adptr.my.id {
     reverse_proxy 9router:20128
 }

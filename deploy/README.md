@@ -4,7 +4,7 @@ Dua compose project terpisah di VPS ini:
 
 | Project | Lokasi | Isi |
 | --- | --- | --- |
-| `tellmeu` | root repo | `tellmeu-web` (Next.js) + `radar-scraper-daemon` |
+| `tellmeu` | root repo | `tellmeu-web` (Next.js) + `tellmeu-admin` (panel admin) + `radar-scraper-daemon` |
 | `proxy` | `deploy/proxy` | `caddy-proxy` — terminasi TLS untuk semua domain |
 
 Keduanya bertemu di network Docker eksternal bernama `edge`. Caddy menemukan
@@ -23,6 +23,7 @@ project app, sehingga app tidak bisa dimatikan tanpa mematikan TLS semua domain.
 Lihat [proxy/Caddyfile](proxy/Caddyfile):
 
 - `tellmeujkt.web.id` → `tellmeu-web:3000`
+- `imin.tellmeujkt.web.id` → `tellmeu-admin:3000` (di balik `basic_auth`, lihat bawah)
 - `adptr.my.id` → `9router:20128`
 
 Menambah domain baru = tambah blok di `Caddyfile`, pastikan container tujuan ada
@@ -59,6 +60,61 @@ Log proxy, termasuk error penerbitan sertifikat:
 
 ```bash
 docker compose -f /opt/tellmeu/deploy/proxy/docker-compose.yml logs --tail=80 caddy
+```
+
+## Panel admin (`imin.tellmeujkt.web.id`)
+
+Dua kunci berlapis, dan urutan ini penting: `basic_auth` di Caddy adalah kunci
+**luar** — tanpa lolos, permintaan tidak pernah sampai ke Next.js, jadi halaman
+login tidak terlihat, Server Action tidak bisa di-POST langsung, dan rate limit
+Supabase Auth tidak terkuras percobaan orang lain. Kunci **dalam** adalah
+Supabase Auth + allowlist tabel `admin_users` di
+[admin/lib/dal.ts](../admin/lib/dal.ts).
+
+Nama subdomain-nya **bukan** pengaman. Setiap sertifikat yang diterbitkan Caddy
+diumumkan ke Certificate Transparency log, jadi `imin.` bisa ditemukan siapa pun
+di crt.sh beberapa menit setelah dipakai. Yang menahan hanya dua kunci di atas.
+
+Prasyarat sekali saja:
+
+1. Record DNS **A** `imin.tellmeujkt.web.id` → IP VPS. Caddy tidak bisa
+   menerbitkan sertifikat sebelum ini resolve; `caddy reload` akan gagal
+   berulang di log.
+
+2. Dua key tambahan di `/opt/tellmeu/.env`. `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   wajib ada **sebelum** build karena ditanam permanen ke hasil build Next.js —
+   `env_file` tidak akan pernah mengisinya (lihat komentar di
+   [admin/Dockerfile](../admin/Dockerfile)). `SUPABASE_SERVICE_ROLE_KEY` dan
+   `CLOUDINARY_*` sudah dipakai web utama, jadi biasanya sudah ada.
+
+3. Hash password `basic_auth` di `/opt/tellmeu/deploy/proxy/.env` (tidak masuk
+   git — repo ini publik dan bcrypt yang terbit bisa di-brute-force offline):
+
+   ```bash
+   docker run --rm caddy:2-alpine caddy hash-password --plaintext 'PASSWORD-ANDA'
+   ```
+
+   Simpan hasilnya sebagai `ADMIN_BASIC_AUTH_HASH=...`. Kalau file ini tidak ada,
+   Caddy tetap start dan domain lain tetap hidup — Caddyfile memakai hash buangan
+   sebagai default, jadi panelnya cuma terkunci total.
+
+Deploy:
+
+```bash
+cd /opt/tellmeu && git pull && docker compose up -d --build tellmeu-admin
+```
+
+Cek dari dalam network `edge` dulu, sebelum menyentuh DNS/TLS:
+
+```bash
+docker compose -f /opt/tellmeu/deploy/proxy/docker-compose.yml exec caddy wget -qO- http://tellmeu-admin:3000/login
+```
+
+Baru reload Caddy (butuh `up -d` sekali kalau `env_file` proxy baru dibuat —
+`reload` tidak membaca ulang env container):
+
+```bash
+docker compose -f /opt/tellmeu/deploy/proxy/docker-compose.yml up -d
 ```
 
 ## Migrasi dari susunan lama (sekali saja)
