@@ -1,0 +1,23 @@
+node_modules
+.next
+out
+build
+next-env.d.ts
+*.tsbuildinfo
+.vercel
+
+# Kunci tidak boleh ikut terpanggang ke dalam image. Tanpa baris ini `COPY . .`
+# menaruh admin/.env.local — berisi SUPABASE_SERVICE_ROLE_KEY dan
+# CLOUDINARY_API_SECRET — ke sebuah layer image yang bisa dibaca lewat
+# `docker history`. Nilai runtime datang dari `env_file` docker-compose; build
+# hanya butuh dua build arg NEXT_PUBLIC_* di Dockerfile.
+#
+# `.dockerignore` di root repo tidak menjaga ini: build context-nya ./admin.
+.env
+.env.*
+
+# Tidak dipakai saat runtime. sql/ dijalankan sekali manual di SQL Editor
+# Supabase, bukan oleh container.
+sql
+AGENTS.md
+CLAUDE.md
