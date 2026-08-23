@@ -109,6 +109,54 @@ function containsJakartaIndicator(rawText: string): boolean {
   return indicators.some((indicator) => normalized.includes(indicator));
 }
 
+/**
+ * Nama prodi resmi → semua ejaan yang menunjuk prodi yang sama.
+ *
+ * Satu tabel, dipakai dua arah: menyimpulkan prodi dari jurusan yang terbaca di
+ * SKL, dan memeriksa jurusan itu cocok dengan prodi yang sudah tercatat. Dulu ada
+ * dua salinan tabel ini yang cuma beda huruf besar-kecil kuncinya — artinya
+ * setiap ejaan baru harus ditambahkan dua kali, dan sekali lupa berarti satu arah
+ * saja yang tahu.
+ *
+ * "teknik informasi" ada di daftar Teknologi Informasi karena itu nama lain untuk
+ * prodi yang sama, bukan prodi keenam. Tanpa entri itu, mahasiswa yang kolom
+ * `prodi`-nya tertulis "Teknik Informasi" ditolak saat mengunggah SKL yang
+ * berbunyi "Teknologi Informasi": `jurusanMatchesProdi()` tidak menemukan
+ * kuncinya, mengembalikan daftar alias kosong, dan menyimpulkan tidak cocok.
+ */
+const PRODI_ALIASES: Record<string, string[]> = {
+  "Teknologi Informasi": [
+    "teknologi informasi",
+    "teknik informasi",
+    "s1 teknologi informasi",
+    "ti",
+  ],
+  Informatika: ["informatika", "s1 informatika", "teknik informatika", "if"],
+  "Sistem Informasi": ["sistem informasi", "s1 sistem informasi", "si"],
+  "Desain Komunikasi Visual": [
+    "desain komunikasi visual",
+    "dkv",
+    "s1 desain komunikasi visual",
+    "s1 dkv",
+  ],
+  "Teknik Telekomunikasi": [
+    "teknik telekomunikasi",
+    "telekomunikasi",
+    "s1 teknik telekomunikasi",
+    "tt",
+  ],
+};
+
+/** Teks bebas (jurusan SKL atau isi kolom `prodi`) → nama prodi resmi. */
+function officialProdi(text: string): string | undefined {
+  const normalized = normalize(text);
+  for (const [official, aliases] of Object.entries(PRODI_ALIASES)) {
+    const hit = aliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(normalized));
+    if (hit) return official;
+  }
+  return undefined;
+}
+
 // Check if extracted jurusan matches user's prodi from Discord
 function jurusanMatchesProdi(
   extractedJurusan: string,
@@ -121,64 +169,15 @@ function jurusanMatchesProdi(
   if (normalizedJurusan.includes(normalizedProdi)) return true;
   if (normalizedProdi.includes(normalizedJurusan)) return true;
 
-  // Alias mappings for common abbreviations
-  const aliases: Record<string, string[]> = {
-    "teknologi informasi": ["teknologi informasi", "s1 teknologi informasi", "ti"],
-    "informatika": ["informatika", "s1 informatika", "teknik informatika", "if"],
-    "sistem informasi": ["sistem informasi", "s1 sistem informasi", "si"],
-    "desain komunikasi visual": [
-      "desain komunikasi visual",
-      "dkv",
-      "s1 desain komunikasi visual",
-      "s1 dkv",
-    ],
-    "teknik telekomunikasi": [
-      "teknik telekomunikasi",
-      "telekomunikasi",
-      "s1 teknik telekomunikasi",
-      "tt",
-    ],
-  };
-
-  const prodiAliases = aliases[normalizedProdi] || [];
-  return prodiAliases.some((alias) => {
-    const regex = new RegExp(`\\b${alias}\\b`, "i");
-    return regex.test(normalizedJurusan);
-  });
+  // Kedua sisi dibawa ke nama resminya dulu, jadi "Teknik Informasi" di kolom
+  // `prodi` dan "Teknologi Informasi" di SKL bertemu di tengah.
+  const dariProdi = officialProdi(userProdi);
+  return dariProdi !== undefined && dariProdi === officialProdi(extractedJurusan);
 }
 
 function deduceProdiFromJurusan(extractedJurusan: string): string | undefined {
   if (!extractedJurusan) return undefined;
-  
-  const normalizedJurusan = normalize(extractedJurusan);
-  const aliases: Record<string, string[]> = {
-    "Teknologi Informasi": ["teknologi informasi", "s1 teknologi informasi", "ti"],
-    "Informatika": ["informatika", "s1 informatika", "teknik informatika", "if"],
-    "Sistem Informasi": ["sistem informasi", "s1 sistem informasi", "si"],
-    "Desain Komunikasi Visual": [
-      "desain komunikasi visual",
-      "dkv",
-      "s1 desain komunikasi visual",
-      "s1 dkv",
-    ],
-    "Teknik Telekomunikasi": [
-      "teknik telekomunikasi",
-      "telekomunikasi",
-      "s1 teknik telekomunikasi",
-      "tt",
-    ],
-  };
-
-  for (const [officialName, aliasList] of Object.entries(aliases)) {
-    if (aliasList.some((alias) => {
-      const regex = new RegExp(`\\b${alias}\\b`, "i");
-      return regex.test(normalizedJurusan);
-    })) {
-      return officialName;
-    }
-  }
-
-  return undefined;
+  return officialProdi(extractedJurusan);
 }
 
 // Check if document mentions year 2026 or 2027

@@ -68,16 +68,37 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // 2. Parent comment author notification (if it's a reply)
+    //
+    // Dua kolom yang namanya sama-sama "user_id" menyimpan kunci yang berbeda:
+    // post_comments.user_id itu Discord ID (lihat insert di atas), sedangkan
+    // notifications.recipient_id itu users.id (UUID) — halaman notifikasi
+    // membacanya dengan .eq("recipient_id", dbUser.id). Jadi ID-nya HARUS
+    // diterjemahkan dulu; memakai parentComment.user_id langsung membuat
+    // notifikasi balasan tidak pernah sampai ke siapa pun, dan membuat kedua
+    // perbandingan di bawah (lawan dbUser.id dan lawan mentionedUserIds, yang
+    // keduanya UUID) selalu bernilai true.
     if (parentId) {
       const { data: parentComment } = await supabase.from("post_comments").select("user_id").eq("id", parentId).single();
-      if (parentComment && parentComment.user_id !== dbUser.id && !mentionedUserIds.includes(parentComment.user_id)) {
-        notificationsToInsert.push({
-          recipient_id: parentComment.user_id,
-          actor_id: dbUser.id,
-          type: "reply",
-          reference_id: postId,
-          is_read: false
-        });
+      if (parentComment?.user_id) {
+        const { data: parentAuthor } = await supabase
+          .from("users")
+          .select("id")
+          .eq("discord_id", parentComment.user_id)
+          .maybeSingle();
+
+        if (
+          parentAuthor &&
+          parentAuthor.id !== dbUser.id &&
+          !mentionedUserIds.includes(parentAuthor.id)
+        ) {
+          notificationsToInsert.push({
+            recipient_id: parentAuthor.id,
+            actor_id: dbUser.id,
+            type: "reply",
+            reference_id: postId,
+            is_read: false
+          });
+        }
       }
     }
 

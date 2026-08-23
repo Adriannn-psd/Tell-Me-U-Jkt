@@ -10,6 +10,11 @@
 !.yarn/releases
 !.yarn/versions
 
+# web admin (app Next.js sendiri di admin/ — entri di atas ber-anchor ke root,
+# jadi tanpa dua baris ini node_modules & build admin ikut masuk git)
+/admin/node_modules
+/admin/.next
+
 # testing
 /coverage
 

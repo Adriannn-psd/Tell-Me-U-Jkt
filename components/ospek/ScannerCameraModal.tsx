@@ -3,15 +3,28 @@
 import { useState, useEffect, useRef } from "react";
 import { Scanner } from "@yudiel/react-qr-scanner";
 
-export default function ScannerCameraModal({ 
-  onClose, 
-  onCapture 
-}: { 
+export default function ScannerCameraModal({
+  onClose,
+  onCapture,
+  initialScannedId
+}: {
   onClose: () => void,
-  onCapture: (scannedId: string, photoBase64: string) => void
+  onCapture: (scannedId: string, photoBase64: string) => void,
+  /**
+   * Kalau diisi, QR-nya sudah dibaca dan modal ini langsung membuka kamera.
+   *
+   * Ini yang dipakai tombol "Ulangi" di Preview Hasil: yang mau diulang cuma
+   * fotonya, bukan scan QR-nya. Tanpa prop ini fase selalu mulai dari
+   * "scanning", jadi orangnya harus minta QR temannya lagi hanya karena
+   * fotonya goyang.
+   */
+  initialScannedId?: string
 }) {
-  const [phase, setPhase] = useState<"scanning" | "scanned" | "camera">("scanning");
-  const [scannedId, setScannedId] = useState<string>("");
+  const isRetake = Boolean(initialScannedId);
+  const [phase, setPhase] = useState<"scanning" | "scanned" | "camera">(
+    isRetake ? "camera" : "scanning"
+  );
+  const [scannedId, setScannedId] = useState<string>(initialScannedId ?? "");
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [flashOn, setFlashOn] = useState(false);
   const [flashSupported, setFlashSupported] = useState(false);
@@ -71,6 +84,13 @@ export default function ScannerCameraModal({
     }
   };
 
+  // Alur normal memanggil startCamera() dari handleScan. Mode retake melewati
+  // fase itu sepenuhnya, jadi kameranya harus dinyalakan sendiri sekali di mount.
+  useEffect(() => {
+    if (isRetake) startCamera("environment");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const toggleFlash = async () => {
     if (!streamRef.current) return;
     const videoTrack = streamRef.current.getVideoTracks()[0];
@@ -127,7 +147,11 @@ export default function ScannerCameraModal({
           </svg>
         </button>
         <span className="text-white font-bold tracking-wide">
-          {phase === "scanning" ? "Scan QR Teman" : phase === "camera" ? "Ambil Foto" : "Berhasil!"}
+          {phase === "scanning"
+            ? "Scan QR Teman"
+            : phase === "camera"
+              ? isRetake ? "Ulangi Foto" : "Ambil Foto"
+              : "Berhasil!"}
         </span>
         <div className="w-10" /> {/* Balancer */}
       </div>

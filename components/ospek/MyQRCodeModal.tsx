@@ -1,4 +1,4 @@
-import { QRCodeCanvas } from "qrcode.react";
+import { QRCodeSVG } from "qrcode.react";
 
 export default function MyQRCodeModal({ 
   onClose,
@@ -36,15 +36,46 @@ export default function MyQRCodeModal({
         <h2 className="text-xl font-extrabold text-white mb-2 relative z-10">QR Code Saya</h2>
         <p className="text-[var(--color-text-2)] text-sm mb-6 sm:mb-8 text-center relative z-10">Tunjukkan QR ini agar teman bisa mutualan denganmu.</p>
 
-        {/* QR Code Container */}
-        <div className="w-44 h-44 p-3 sm:w-56 sm:h-56 sm:p-4 bg-white rounded-3xl shadow-[0_0_25px_rgba(255,255,255,0.1)] relative z-10 flex items-center justify-center">
-          <QRCodeCanvas
+        {/*
+          QR Code Container
+
+          Tiga hal yang bikin QR ini susah di-scan sebelumnya, semuanya soal
+          rendering, bukan soal isinya:
+
+          - `QRCodeCanvas size={180}` dipaksa turun ke ~152px oleh CSS. Canvas
+            adalah bitmap, jadi penyusutan non-integer itu mengaburkan tepi tiap
+            modul dan dekoder kehilangan batas hitam/putih. `QRCodeSVG` punya
+            viewBox, jadi ia tajam di ukuran CSS apa pun — tidak perlu lagi
+            menebak ukuran piksel yang cocok dengan kotaknya.
+          - `rounded-lg` menempel di elemen QR-nya, jadi tiga pola pencari di
+            sudut ikut terpotong. Itu pola pertama yang dicari dekoder; tanpa
+            sudutnya utuh, scan gagal sebelum membaca data. Lengkungnya sekarang
+            hanya di kartu putihnya.
+          - Tidak ada quiet zone. Spesifikasi QR minta 4 modul kosong di
+            sekeliling; `marginSize={4}` menyediakannya di dalam gambar, dan
+            padding kartu menambah bantalan putih di luarnya.
+
+          `level="M"` bukan penurunan mutu: Discord ID itu 18 digit, dan di
+          level "H" jumlah itu tidak masuk versi 1 sehingga naik ke 25×25 modul.
+          Di "M" ia tetap 21×21 — modul ~19% lebih besar di layar yang sama.
+          `boostLevel` (default true) tetap menaikkan koreksi galat kalau bisa
+          gratis, jadi ketahanannya tidak dikorbankan.
+
+          Kotaknya di HP tetap `w-44` supaya tinggi kartu tidak tumbuh lagi
+          (lihat catatan 320x568 di atas). Paddingnya malah dikecilkan jadi
+          `p-1`: quiet zone-nya sudah ikut di dalam gambar lewat `marginSize`,
+          jadi padding kartu tidak perlu menyumbang jarak lagi dan sisanya bisa
+          dipakai modul — ~5,8px per modul, dan kali ini tepiannya tajam.
+        */}
+        <div className="w-44 h-44 p-1 sm:w-60 sm:h-60 sm:p-2 bg-white rounded-3xl shadow-[0_0_25px_rgba(255,255,255,0.1)] relative z-10 flex items-center justify-center">
+          <QRCodeSVG
             value={discordId}
-            size={180}
-            level="H"
+            level="M"
+            marginSize={4}
             bgColor="#ffffff"
             fgColor="#000000"
-            className="rounded-lg max-w-full h-auto"
+            title={`QR mutualan ${displayName}`}
+            className="h-full w-full"
           />
         </div>
 
