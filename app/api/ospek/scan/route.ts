@@ -32,10 +32,33 @@ const getAuthClient = () => {
 
 const getDriveService = () => google.drive({ version: "v3", auth: getAuthClient() });
 
-// Helper: Get or Create Google Drive Folder
+/**
+ * Folder induk semua foto ospek di Drive.
+ *
+ * `GOOGLE_DRIVE_ROOT_FOLDER_ID` dipakai bersama tiga fitur — "Tell Me U Jkt WEB" —
+ * dan masing-masing punya folder sendiri di dalamnya ("Karya" di /api/posts,
+ * "Dokumentasi" di /api/dokumentasi). Foto ospek dulu satu-satunya yang menaruh
+ * folder prodi LANGSUNG di root, jadi nama prodi berserakan di sebelah folder fitur
+ * lain sementara folder FOTBAR OSPEK yang sudah dibuat tangan tetap kosong.
+ *
+ * Namanya harus sama persis dengan folder yang sudah ada di Drive (huruf besar
+ * semua): getOrCreateFolder mencari dengan pencocokan nama tepat, jadi selisih satu
+ * huruf akan membuat folder kedua di sebelahnya, bukan memakai yang itu.
+ */
+const OSPEK_PHOTOS_FOLDER = "FOTBAR OSPEK";
+
+/*
+  Helper: Get or Create Google Drive Folder.
+
+  Nama folder di sini datang dari data pengguna (prodi, kelas, nama lengkap) dan
+  ditempelkan ke dalam string query Drive, jadi kutip satunya HARUS di-escape. Tanpa
+  itu satu nama seperti "Ma'ruf" membuat query-nya tidak sah: pencariannya gagal,
+  folder barunya dibuat lagi setiap kali, dan fotonya tersebar di folder kembar.
+*/
 async function getOrCreateFolder(drive: any, folderName: string, parentId: string) {
+  const escaped = folderName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
   const res = await drive.files.list({
-    q: `mimeType='application/vnd.google-apps.folder' and name='${folderName}' and '${parentId}' in parents and trashed=false`,
+    q: `mimeType='application/vnd.google-apps.folder' and name='${escaped}' and '${parentId}' in parents and trashed=false`,
     fields: "files(id, name)",
     spaces: "drive",
     supportsAllDrives: true,
@@ -178,7 +201,16 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Upload Original ke Google Drive (Folder baru: Root → Prodi → Kelas → Nama Scanner → Prodi-Kelas Scanned)
+    // 3. Upload Original ke Google Drive
+    //
+    // Sarangnya, dari akar Drive yang dibagi bertiga:
+    //
+    //   Tell Me U Jkt WEB / FOTBAR OSPEK
+    //     └ <prodi pemindai> / <kelas pemindai> / <nama pemindai>
+    //         └ <prodi yang dipindai> / <kelas yang dipindai> / foto.jpg
+    //
+    // Jadi tiap orang punya satu folder atas namanya sendiri, dan di dalamnya
+    // fotonya sudah terpilah per prodi & kelas teman yang diajak foto.
     /*
       ID berkas Drive-nya disimpan keluar dari blok ini karena dipakai lagi di
       langkah 6: spreadsheet ekspor memakai `=IMAGE("https://drive.google.com/uc…")`
@@ -190,30 +222,29 @@ export async function POST(req: NextRequest) {
       try {
         const drive = getDriveService();
         const rootFolderId = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
-        
-        const scannerProdi = scanner.prodi || "Unknown_Prodi";
-        const scannerKelas = scanner.kelas || "Unknown_Kelas";
-        const scannerFullName = scanner.full_name || "Unknown";
-        const scannedProdi = scanned.prodi || "Unknown_Prodi";
-        const scannedKelas = scanned.kelas || "Unknown_Kelas";
 
-        // Root → Prodi Scanner
-        const scannerProdiFolderId = await getOrCreateFolder(drive, scannerProdi, rootFolderId);
-        // → Kelas Scanner
-        const scannerKelasFolderId = await getOrCreateFolder(drive, scannerKelas, scannerProdiFolderId);
-        // → Nama Scanner
-        const scannerNameFolderId = await getOrCreateFolder(drive, scannerFullName, scannerKelasFolderId);
-        
-        let scannedNameFolderId = scannerNameFolderId;
-        
-        if (scannerId !== scannedId) {
-          const scannedFullName = scanned.full_name || "Unknown";
-          // Root → Prodi Scanned
-          const scannedProdiFolderId = await getOrCreateFolder(drive, scannedProdi, rootFolderId);
-          // → Kelas Scanned
-          const scannedKelasFolderId = await getOrCreateFolder(drive, scannedKelas, scannedProdiFolderId);
-          // → Nama Scanned
-          scannedNameFolderId = await getOrCreateFolder(drive, scannedFullName, scannedKelasFolderId);
+        /*
+          Satu berkas, satu folder tujuan.
+
+          Dulu berkasnya dicoba didaftarkan ke DUA induk sekaligus (folder nama
+          pemindai dan folder nama yang dipindai). Google Drive tidak lagi menerima
+          itu sejak 2020 — satu berkas hanya boleh punya satu induk — jadi induk
+          keduanya tidak pernah benar-benar berlaku. Sekarang tujuannya satu dan
+          tegas, dan sudut pandang yang dipindai tetap terjangkau lewat galeri web
+          maupun spreadsheet ekspornya sendiri.
+        */
+        const chain = [
+          OSPEK_PHOTOS_FOLDER,
+          scanner.prodi || "Unknown_Prodi",
+          scanner.kelas || "Unknown_Kelas",
+          scanner.full_name || "Unknown",
+          scanned.prodi || "Unknown_Prodi",
+          scanned.kelas || "Unknown_Kelas",
+        ];
+
+        let targetFolderId = rootFolderId;
+        for (const name of chain) {
+          targetFolderId = await getOrCreateFolder(drive, name, targetFolderId);
         }
 
         // Upload foto ke folder target
@@ -224,7 +255,7 @@ export async function POST(req: NextRequest) {
         const driveRes = await drive.files.create({
           requestBody: {
             name: fileName,
-            parents: [...new Set([scannerNameFolderId, scannedNameFolderId])],
+            parents: [targetFolderId],
           },
           media: {
             mimeType: "image/jpeg",
