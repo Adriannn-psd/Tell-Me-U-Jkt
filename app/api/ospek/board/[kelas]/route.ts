@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { supabase } from "@/lib/supabase";
+import { listHiddenScanIds } from "@/lib/ospekSheets";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ kelas: string }> }) {
   try {
@@ -60,7 +61,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ kela
       }
     }
 
-    // 4. Format for frontend
+    // 4. Foto mana yang dihapus pemiliknya dari spreadsheet-nya
+    //
+    // Penandanya per-orang (lihat sql/ospek_photo_hidden.sql), jadi yang dibaca di
+    // sini hanya milik pemirsa: teman yang menghapus barisnya di sheet-nya sendiri
+    // tidak menghilangkan foto itu dari galeri saya.
+    const hiddenIds = await listHiddenScanIds(myId);
+
+    // 5. Format for frontend
     //
     // Dua sudut pandang dicampur di satu baris, dan itu harus dipisah tegas:
     //
@@ -77,6 +85,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ kela
       const scanner = allUsersMap.get(scan.scanner_id);
       const scanned = allUsersMap.get(scan.scanned_id);
       const friend = allUsersMap.get(friendId);
+      const photoHidden = hiddenIds.has(String(scan.id));
 
       return {
         id: scan.id,
@@ -89,11 +98,20 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ kela
         /** Supaya UI bisa menandai mana yang "Kamu" tanpa tahu Discord ID sendiri. */
         iAmScanner: isIScanner,
         // Lawan pemirsa.
+        /** Dipakai tombol "Foto lagi dengan orang ini" untuk melompati langkah QR. */
+        friendId,
         friendName: friend?.full_name || friendId,
         friendIg: friend?.instagram || "",
         avatar: friend?.avatar_url || "https://api.dicebear.com/7.x/avataaars/svg?seed=" + friendId,
         prodi: friend?.prodi || "",
-        photoUrl: scan.photo_url || "",
+        /*
+          URL-nya sengaja DIKOSONGKAN saat tersembunyi, bukan cuma ditandai. Kalau
+          URL-nya tetap dikirim, foto yang sudah dihapus pemiliknya dari spreadsheet
+          masih bisa dibuka siapa pun yang menengok respons ini — dan janji
+          "terhapus juga di web" jadi cuma soal tampilan.
+        */
+        photoUrl: photoHidden ? "" : scan.photo_url || "",
+        photoHidden,
         createdAt: scan.created_at,
       };
     });

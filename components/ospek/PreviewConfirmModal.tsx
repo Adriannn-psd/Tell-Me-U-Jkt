@@ -19,7 +19,7 @@ export default function PreviewConfirmModal({
 }: {
   onClose: () => void,
   onRetake: () => void,
-  scanSession: { scannedId: string, photoBase64: string }
+  scanSession: { scannedId: string, photoBase64: string, replace?: boolean }
 }) {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -99,6 +99,12 @@ export default function PreviewConfirmModal({
     xhr.send(JSON.stringify({
       scannedId: scanSession.scannedId,
       photoBase64: scanSession.photoBase64,
+      /*
+        Hanya dikirim untuk foto pengganti. Server memakainya untuk memperbarui
+        mutualan yang sudah ada, bukan mencoba membuat yang kedua — tanpa ini
+        permintaannya ditolak "Kalian sudah pernah mutualan!".
+      */
+      replace: scanSession.replace === true,
     }));
   };
 
