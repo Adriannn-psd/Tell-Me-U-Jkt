@@ -46,6 +46,33 @@ export function getSheetsAuthClient() {
 }
 
 /**
+ * Folder induk SEMUA berkas ospek di Drive — foto maupun spreadsheet ekspor.
+ *
+ * `GOOGLE_DRIVE_ROOT_FOLDER_ID` ("Tell Me U Jkt WEB") dipakai bersama tiga fitur,
+ * dan masing-masing punya folder bernama sendiri di dalamnya: "Karya"
+ * (/api/posts), "Dokumentasi" (/api/dokumentasi), dan folder ini.
+ *
+ * Nilainya ada di sini, bukan di masing-masing route, karena dua penulisnya
+ * (/api/ospek/scan untuk foto, /api/ospek/sheets untuk spreadsheet) harus
+ * bersarang di folder yang SAMA. Dua literal yang berbeda satu huruf akan
+ * membuat dua folder bersaudara — getOrCreateFolder mencocokkan nama tepat.
+ * Namanya juga harus sama persis dengan folder yang sudah ada di Drive
+ * (huruf besar semua).
+ */
+export const OSPEK_DRIVE_FOLDER = "FOTBAR OSPEK";
+
+/**
+ * Nama folder & berkas di sini datang dari data pengguna (prodi, kelas, nama
+ * lengkap) dan ditempelkan ke dalam string query Drive, jadi kutip satunya HARUS
+ * di-escape. Tanpa itu satu nama seperti "Ma'ruf" membuat query-nya tidak sah:
+ * pencariannya gagal, folder barunya dibuat lagi setiap kali, dan berkasnya
+ * tersebar di folder kembar.
+ */
+export function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
+/**
  * Tabel ini ditambahkan lewat sql/ospek_user_sheets.sql yang dijalankan manual di
  * Supabase SQL Editor, jadi bisa saja belum ada di database yang sedang jalan.
  * `42P01` = undefined_table: itu bukan bug, itu migrasi yang belum dijalankan, dan
