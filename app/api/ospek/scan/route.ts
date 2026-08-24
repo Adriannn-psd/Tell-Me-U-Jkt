@@ -3,6 +3,12 @@ import { auth } from "@/auth";
 import { supabase } from "@/lib/supabase";
 import { google } from "googleapis";
 import { v2 as cloudinary } from "cloudinary";
+import {
+  clearPhotoHidden,
+  listRegisteredSheets,
+  sheetIncludesFriend,
+  upsertMutualanRow,
+} from "@/lib/ospekSheets";
 
 // Configure Cloudinary
 cloudinary.config({
@@ -98,7 +104,14 @@ export async function POST(req: NextRequest) {
 
     const scannerId = session.user.discordId;
     const body = await req.json();
-    const { scannedId, photoBase64 } = body;
+    /**
+     * `replace` = foto ulang untuk mutualan yang SUDAH ada, dikirim tombol "Foto lagi
+     * dengan orang ini". Harus diminta eksplisit: pesan "Kalian sudah pernah
+     * mutualan!" adalah satu-satunya penjaga terhadap scan ganda yang tidak
+     * disengaja, jadi jangan sampai setiap scan berikutnya diam-diam menimpa foto
+     * yang sudah ada.
+     */
+    const { scannedId, photoBase64, replace } = body;
 
     if (!scannedId || !photoBase64) {
       return NextResponse.json({ success: false, error: "Data tidak lengkap" }, { status: 400 });
@@ -166,6 +179,13 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Upload Original ke Google Drive (Folder baru: Root → Prodi → Kelas → Nama Scanner → Prodi-Kelas Scanned)
+    /*
+      ID berkas Drive-nya disimpan keluar dari blok ini karena dipakai lagi di
+      langkah 6: spreadsheet ekspor memakai `=IMAGE("https://drive.google.com/uc…")`
+      untuk fotonya, sama seperti yang ditulis /api/ospek/sheets. Kalau upload
+      Drive-nya gagal, URL Cloudinary yang dipakai — gambarnya tetap muncul.
+    */
+    let driveFileId: string | null = null;
     if (process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID && process.env.GOOGLE_REFRESH_TOKEN) {
       try {
         const drive = getDriveService();
@@ -215,6 +235,7 @@ export async function POST(req: NextRequest) {
         });
 
         if (driveRes.data.id) {
+          driveFileId = driveRes.data.id;
           try {
             await drive.permissions.create({
               fileId: driveRes.data.id,
@@ -231,32 +252,116 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Save to database
-    const { error: dbError } = await supabase
-      .from("ospek_scans")
-      .insert({
-        scanner_id: scannerId,
-        scanned_id: scannedId,
-        photo_url: photoUrl
-      });
+    //
+    // ID barisnya dibawa keluar karena langkah 6 memakainya sebagai pengenal baris di
+    // spreadsheet (kolom ID SCAN yang tersembunyi) — itu yang membuat foto ulang
+    // memperbarui baris yang sama, bukan menambah baris kedua untuk orang yang sama.
+    let scanId: string | null = null;
 
-    if (dbError) {
-      console.error("DB insert error:", dbError);
-      if (dbError.code === "23505") {
-        return NextResponse.json({ success: false, error: "Kalian sudah pernah mutualan!" }, { status: 400 });
+    if (replace) {
+      const { data: existing } = await supabase
+        .from("ospek_scans")
+        .select("id")
+        .or(
+          `and(scanner_id.eq.${scannerId},scanned_id.eq.${scannedId}),` +
+            `and(scanner_id.eq.${scannedId},scanned_id.eq.${scannerId})`
+        )
+        .maybeSingle();
+
+      if (existing) {
+        const { error: updateError } = await supabase
+          .from("ospek_scans")
+          .update({ photo_url: photoUrl })
+          .eq("id", existing.id);
+
+        if (updateError) {
+          console.error("DB update error:", updateError);
+          return NextResponse.json({ success: false, error: "Gagal memperbarui foto" }, { status: 500 });
+        }
+        scanId = String(existing.id);
       }
-      return NextResponse.json({ success: false, error: "Gagal menyimpan data scan" }, { status: 500 });
+      // Tidak ketemu = mutualannya belum ada. Jatuh ke insert di bawah, bukan 404:
+      // hasil akhir yang diminta pengguna ("ada foto saya dengan orang ini") sama.
+    }
+
+    if (!scanId) {
+      const { data: inserted, error: dbError } = await supabase
+        .from("ospek_scans")
+        .insert({
+          scanner_id: scannerId,
+          scanned_id: scannedId,
+          photo_url: photoUrl
+        })
+        .select("id")
+        .single();
+
+      if (dbError) {
+        console.error("DB insert error:", dbError);
+        if (dbError.code === "23505") {
+          return NextResponse.json({ success: false, error: "Kalian sudah pernah mutualan!" }, { status: 400 });
+        }
+        return NextResponse.json({ success: false, error: "Gagal menyimpan data scan" }, { status: 500 });
+      }
+      scanId = inserted ? String(inserted.id) : null;
     }
 
     // 5. Auto-append ke Google Sheets (untuk kedua kelas yang terlibat)
     if (process.env.GOOGLE_REFRESH_TOKEN) {
       const scannerKelas = scanner.kelas;
       const scannedKelas = scanned.kelas;
-      
+
       if (scannerKelas) {
         await appendToSheet(scanner.full_name, scanned.full_name, scanned.instagram || "", photoUrl, scannerKelas);
       }
       if (scannedKelas && scannedKelas !== scannerKelas) {
         await appendToSheet(scanner.full_name, scanned.full_name, scanned.instagram || "", photoUrl, scannedKelas);
+      }
+    }
+
+    /*
+      6. Auto-append ke spreadsheet ekspor PRIBADI kedua pihak.
+
+      Langkah 5 di atas hanya menyentuh sheet kelas di tabel `ospek_sheets`, dan
+      tidak ada satu pun kode di repo ini yang menulis tabel itu — jadi sampai
+      sekarang tidak ada foto baru yang pernah benar-benar masuk spreadsheet mana
+      pun secara otomatis. Yang dipakai orang adalah spreadsheet hasil tombol
+      "Export ke Sheets", dan itulah yang dicatat di `ospek_user_sheets`.
+
+      Tiap pemilik melihat TEMANNYA di kolom nama, jadi barisnya dihitung dari
+      sudut pandang pemilik sheet-nya: untuk sheet si pemindai yang ditulis adalah
+      yang dipindai, dan sebaliknya. Semua kegagalan di sini non-fatal — scan-nya
+      sudah tersimpan di langkah 4, dan spreadsheet cuma cerminannya.
+
+      Upsert, bukan append: barisnya dikenali dari ID scan di kolom E yang
+      tersembunyi. Jadi foto ulang menimpa baris yang sama, dan percobaan kedua
+      setelah gagal separuh jalan tidak meninggalkan baris kembar.
+    */
+    if (process.env.GOOGLE_REFRESH_TOKEN && scanId) {
+      const rowPhotoUrl = driveFileId
+        ? `https://drive.google.com/uc?export=view&id=${driveFileId}`
+        : photoUrl;
+
+      /*
+        Foto pengganti membuat penghapusan lama tidak berlaku lagi, dan itu berlaku
+        untuk KEDUA pihak: barisnya ditulis ulang di spreadsheet keduanya, jadi
+        penanda "dihapus dari spreadsheet" milik siapa pun sudah tidak cocok dengan
+        keadaan sheet-nya.
+      */
+      if (replace) await clearPhotoHidden(scanId);
+
+      const sheetsByOwner = await listRegisteredSheets([scannerId, scannedId]);
+      for (const [ownerId, ownedSheets] of sheetsByOwner) {
+        const friend = ownerId === scannerId ? scanned : scanner;
+        for (const sheet of ownedSheets) {
+          if (!sheetIncludesFriend(sheet, friend)) continue;
+          await upsertMutualanRow({
+            spreadsheetId: sheet.spreadsheetId,
+            scanId,
+            friendName: friend.full_name || friend.discord_id,
+            friendIg: friend.instagram,
+            photoUrl: rowPhotoUrl,
+          });
+        }
       }
     }
 

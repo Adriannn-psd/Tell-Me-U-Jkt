@@ -12,6 +12,17 @@ interface PhotoDetail {
   /** true = pemirsa yang memindai QR, false = QR pemirsa yang dipindai. */
   iAmScanner?: boolean;
   photoUrl: string;
+  /**
+   * Pemiliknya menghapus baris (atau sel foto) mutualan ini dari spreadsheet-nya.
+   *
+   * Fotonya masih utuh di server — yang hilang cuma izin menampilkannya. Karena itu
+   * `photoUrl` datang kosong dari server saat ini true (lihat /api/ospek/board), dan
+   * keadaan ini punya jalan keluarnya sendiri: Pulihkan atau foto ulang.
+   */
+  photoHidden?: boolean;
+  /** Lawan pemirsa — dipakai "Foto lagi dengan orang ini" untuk melompati QR. */
+  friendId?: string;
+  friendName?: string;
   createdAt: string;
 }
 
@@ -86,13 +97,19 @@ export default function PhotoDetailModal({
   photo,
   onClose,
   onDeleted,
+  onRestored,
+  onRetake,
 }: {
   photo: PhotoDetail;
   onClose: () => void;
   onDeleted: (id: string) => void;
+  /** Barisnya sudah ditulis kembali ke spreadsheet; ubin galerinya ikut diperbarui. */
+  onRestored?: (id: string, photoUrl: string) => void;
+  onRetake?: (friendId: string) => void;
 }) {
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   /*
     Sekarang bentuknya popup di desktop, jadi dua kebiasaan popup harus ada:
@@ -105,13 +122,13 @@ export default function PhotoDetailModal({
   */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || deleting) return;
+      if (e.key !== "Escape" || deleting || restoring) return;
       if (confirmDelete) setConfirmDelete(false);
       else onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [confirmDelete, deleting, onClose]);
+  }, [confirmDelete, deleting, restoring, onClose]);
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -128,6 +145,31 @@ export default function PhotoDetailModal({
     } finally {
       setDeleting(false);
       setConfirmDelete(false);
+    }
+  };
+
+  /**
+   * Pulihkan: tulis kembali barisnya ke spreadsheet, lalu tampilkan fotonya lagi.
+   *
+   * URL-nya diambil dari jawaban server, bukan dari `photo.photoUrl` — nilai itu
+   * sengaja dikosongkan /api/ospek/board selama fotonya tersembunyi, jadi memakainya
+   * akan "memulihkan" ke gambar kosong.
+   */
+  const handleRestore = async () => {
+    setRestoring(true);
+    try {
+      const res = await fetch(`/api/ospek/scan/${photo.id}/restore`, { method: "POST" });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        onRestored?.(photo.id, data.photoUrl || "");
+        toast.success("Foto dipulihkan dan barisnya ditulis ulang di spreadsheet.");
+      } else {
+        toast.error(data.error || "Gagal memulihkan foto");
+      }
+    } catch {
+      toast.error("Terjadi kesalahan jaringan");
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -169,7 +211,7 @@ export default function PhotoDetailModal({
       onClick={(e) => {
         // Hanya klik pada overlay-nya sendiri yang menutup; klik di dalam kartu
         // ikut menggelembung ke sini dengan target !== currentTarget.
-        if (e.target === e.currentTarget && !deleting) onClose();
+        if (e.target === e.currentTarget && !deleting && !restoring) onClose();
       }}
     >
       {/* Sapuan merah tipis dari atas supaya latarnya punya arah, bukan cuma gelap rata. */}
@@ -200,7 +242,27 @@ export default function PhotoDetailModal({
       {/* Photo */}
       <div className="flex-1 min-h-0 flex items-center justify-center px-4 py-2 overflow-hidden md:p-4 md:pt-0">
 
-        {photo.photoUrl ? (
+        {photo.photoHidden ? (
+          /*
+            Fotonya tidak ditampilkan, tapi keadaannya dijelaskan — dan dijelaskan
+            bahwa fotonya masih ada. Tanpa kalimat itu, satu-satunya kesimpulan yang
+            bisa diambil dari layar ini adalah "fotoku hilang", dan tombol Pulihkan
+            di panel sebelah jadi terlihat seperti tebakan.
+          */
+          <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-6 py-10 text-center">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="w-14 h-14 text-[var(--color-text-3)]">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <path d="m3 3 18 18"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+            <p className="text-white font-bold text-sm">Foto telah dihapus dari spreadsheet</p>
+            <p className="text-[var(--color-text-3)] text-xs leading-relaxed">
+              Fotonya masih tersimpan — cuma barisnya yang hilang dari spreadsheet kamu.
+              Pulihkan untuk menulisnya kembali, atau ambil foto baru dengan orang ini.
+            </p>
+          </div>
+        ) : photo.photoUrl ? (
           <img
             src={photo.photoUrl}
             alt={`${photo.scannerName} & ${photo.scannedName}`}
@@ -251,6 +313,53 @@ export default function PhotoDetailModal({
             <p className="text-[var(--color-text-3)] text-xs">{formatTime(photo.createdAt)} WIB</p>
           </div>
         </div>
+
+        {/*
+          Dua jalan keluar dari keadaan "dihapus dari spreadsheet", dan urutannya
+          disengaja: Pulihkan lebih dulu karena itu yang tidak menghabiskan apa pun.
+          "Foto lagi" ditaruh di bawahnya sebagai tombol garis, bukan tombol penuh —
+          mengambil foto baru berarti foto yang lama ditimpa.
+        */}
+        {photo.photoHidden && (
+          <div className="space-y-2 pt-1">
+            <button
+              onClick={handleRestore}
+              disabled={restoring}
+              className="w-full py-3 rounded-xl bg-[#0f9d58] text-white font-bold text-sm hover:bg-[#0b8a4a] transition disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              {restoring ? (
+                <>
+                  <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" className="opacity-25"/>
+                    <path d="M4 12a8 8 0 018-8" stroke="currentColor" strokeWidth="3" strokeLinecap="round" className="opacity-75"/>
+                  </svg>
+                  Memulihkan...
+                </>
+              ) : (
+                <>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                    <path d="M3 12a9 9 0 1 0 3-6.7"/>
+                    <polyline points="3 4 3 10 9 10"/>
+                  </svg>
+                  Pulihkan
+                </>
+              )}
+            </button>
+            {photo.friendId && onRetake && (
+              <button
+                onClick={() => onRetake(photo.friendId!)}
+                disabled={restoring}
+                className="w-full py-3 rounded-xl border border-[var(--color-border-color)] text-[var(--color-text-2)] font-bold text-sm hover:text-white hover:border-[var(--color-text-3)] transition disabled:opacity-60 flex items-center justify-center gap-2"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+                  <circle cx="12" cy="13" r="3"/>
+                </svg>
+                Foto lagi dengan orang ini
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Delete */}
         {!confirmDelete ? (
