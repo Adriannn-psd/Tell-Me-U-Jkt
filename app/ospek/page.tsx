@@ -29,7 +29,7 @@ export default function OspekPage() {
   const { isGuest, showLoginPopup } = useGuest();
 
   // Data for scan session
-  const [scanSession, setScanSession] = useState<{scannedId: string, photoBase64: string} | null>(null);
+  const [scanSession, setScanSession] = useState<{scannedId: string, photoBase64: string, replace?: boolean} | null>(null);
 
   /**
    * Discord ID yang sudah di-scan dan sedang menunggu foto ulang.
@@ -41,6 +41,16 @@ export default function OspekPage() {
    * orangnya mau mutualan dengan teman lain.
    */
   const [retakeId, setRetakeId] = useState<string | null>(null);
+
+  /**
+   * Foto berikutnya MENIMPA mutualan yang sudah ada, bukan membuat yang baru.
+   *
+   * Hanya true untuk "Foto lagi dengan orang ini". Scan biasa harus tetap kena
+   * penjagaan "Kalian sudah pernah mutualan!" di /api/ospek/scan — itu satu-satunya
+   * yang menahan scan ganda yang tidak disengaja, jadi jangan sampai setiap scan
+   * diam-diam menimpa foto yang sudah ada.
+   */
+  const [retakeReplace, setRetakeReplace] = useState(false);
 
   // Data for boards
   const [boards, setBoards] = useState<{ id: string, name: string, count: number }[]>([]);
@@ -89,9 +99,16 @@ export default function OspekPage() {
     setCurrentView("dashboard");
   };
 
-  /** Buka scanner. Tanpa argumen = scan baru, dengan argumen = ulangi fotonya saja. */
-  const openScanner = (retakeFor?: string) => {
+  /**
+   * Buka scanner. Tanpa argumen = scan baru, dengan argumen = ulangi fotonya saja.
+   *
+   * `replace` harus dibawa terus sampai ke XHR-nya: kalau ia hilang di tengah jalan,
+   * foto pengganti akan dikirim sebagai scan baru dan ditolak dengan "Kalian sudah
+   * pernah mutualan!" — tombol "Foto lagi dengan orang ini" jadi mustahil dipakai.
+   */
+  const openScanner = (retakeFor?: string, replace?: boolean) => {
     setRetakeId(retakeFor ?? null);
+    setRetakeReplace(Boolean(retakeFor) && Boolean(replace));
     setActiveModal("scanner");
   };
 
@@ -246,9 +263,10 @@ export default function OspekPage() {
             onScan={() => openScanner()}
           />
         ) : currentView === "boardDetail" && selectedBoard ? (
-          <BoardDetail 
+          <BoardDetail
             board={boards.find(b => b.id === selectedBoard) || { id: selectedBoard, name: selectedBoard, count: 0 }}
             onScan={() => openScanner()}
+            onRetake={(friendId) => openScanner(friendId, true)}
           />
         ) : null}
       </main>
@@ -259,11 +277,17 @@ export default function OspekPage() {
           onClose={() => {
             setActiveModal(null);
             setRetakeId(null);
+            setRetakeReplace(false);
           }}
           initialScannedId={retakeId ?? undefined}
           onCapture={(scannedId, photoBase64) => {
+            // Dibaca SEBELUM state-nya direset — `retakeReplace` di sini masih nilai
+            // dari render ini, tapi menaruhnya di bawah reset akan mudah salah dibaca
+            // orang berikutnya sebagai bug.
+            const replace = retakeReplace;
             setRetakeId(null);
-            setScanSession({ scannedId, photoBase64 });
+            setRetakeReplace(false);
+            setScanSession({ scannedId, photoBase64, replace });
             setActiveModal("preview");
           }}
         />
@@ -277,8 +301,9 @@ export default function OspekPage() {
           }}
           onRetake={() => {
             // Fotonya dibuang, ID hasil scan-nya dibawa ke scanner supaya
-            // langsung mendarat di kamera.
-            openScanner(scanSession.scannedId);
+            // langsung mendarat di kamera. `replace` ikut dibawa: "Ulangi Foto"
+            // tidak boleh mengubah foto pengganti jadi scan baru.
+            openScanner(scanSession.scannedId, scanSession.replace);
             setScanSession(null);
           }}
           scanSession={scanSession}

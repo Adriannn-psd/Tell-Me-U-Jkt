@@ -3,7 +3,11 @@ import { auth } from "@/auth";
 import { supabase } from "@/lib/supabase";
 import { google } from "googleapis";
 import {
+  SHEET_HEADER,
+  TAB,
   findRegisteredSheet,
+  listHiddenScanIds,
+  photoCell,
   rememberSheet,
   spreadsheetUrl,
   type SheetType,
@@ -262,9 +266,12 @@ export async function POST(req: NextRequest) {
 
 
     // 0. Fetch the personal scans first to build userMap
+    //
+    // `id` ikut diambil karena setiap baris membawa ID scan-nya di kolom E — itu
+    // yang menyambungkan baris spreadsheet ke foto di web (lihat SHEET_HEADER).
     const { data: allScans, error: scansError } = await supabase
       .from("ospek_scans")
-      .select("scanner_id, scanned_id, photo_url, created_at")
+      .select("id, scanner_id, scanned_id, photo_url, created_at")
       .or(`scanner_id.eq.${myId},scanned_id.eq.${myId}`)
       .order("created_at", { ascending: true });
 
@@ -367,10 +374,10 @@ export async function POST(req: NextRequest) {
       // Format header
       await sheets.spreadsheets.values.update({
         spreadsheetId,
-        range: "Data Mutualan!A1:D1",
+        range: `${TAB}!A1:E1`,
         valueInputOption: "RAW",
         requestBody: {
-          values: [["NO", "FOTO", "NAMA LENGKAP", "USN IG"]],
+          values: [SHEET_HEADER],
         },
       });
 
@@ -392,7 +399,7 @@ export async function POST(req: NextRequest) {
             },
             {
               autoResizeDimensions: {
-                dimensions: { sheetId: actualSheetId, dimension: "COLUMNS", startIndex: 0, endIndex: 4 },
+                dimensions: { sheetId: actualSheetId, dimension: "COLUMNS", startIndex: 0, endIndex: 5 },
               },
             },
             {
@@ -400,6 +407,22 @@ export async function POST(req: NextRequest) {
                 range: { sheetId: actualSheetId, dimension: "COLUMNS", startIndex: 1, endIndex: 2 },
                 properties: { pixelSize: 150 },
                 fields: "pixelSize",
+              },
+            },
+            /*
+              Kolom E (ID SCAN) disembunyikan, bukan dihilangkan.
+
+              Isinya cuma pengenal internal dan tidak ada gunanya dilihat pemiliknya,
+              tapi harus tetap ADA: itu satu-satunya cara baris ini masih dikenali
+              setelah pemiliknya mengganti nama di kolom C atau menyusun ulang
+              barisnya. Disembunyikan lewat hiddenByUser, jadi pemiliknya masih bisa
+              memunculkannya sendiri kalau memang mau.
+            */
+            {
+              updateDimensionProperties: {
+                range: { sheetId: actualSheetId, dimension: "COLUMNS", startIndex: 4, endIndex: 5 },
+                properties: { hiddenByUser: true },
+                fields: "hiddenByUser",
               },
             },
             {
@@ -414,10 +437,50 @@ export async function POST(req: NextRequest) {
       });
     } else {
       spreadsheetUrlValue = spreadsheetUrl(spreadsheetId);
+
+      /*
+        Spreadsheet lama (dibuat sebelum kolom ID SCAN ada) ikut dinaikkan ke bentuk
+        baru di sini: judul kolom E ditulis dan kolomnya disembunyikan. Tanpa ini
+        baris hasil ekspor ulang tetap membawa ID di kolom E, tapi tanpa judul dan
+        dalam kolom yang terlihat — jadi kelihatan seperti data acak yang bocor ke
+        spreadsheet orang.
+      */
+      await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range: `${TAB}!A1:E1`,
+        valueInputOption: "RAW",
+        requestBody: { values: [SHEET_HEADER] },
+      });
+      try {
+        const meta = await sheets.spreadsheets.get({
+          spreadsheetId,
+          fields: "sheets.properties(sheetId,title)",
+        });
+        const tabId = meta.data.sheets?.find((s) => s.properties?.title === TAB)?.properties?.sheetId;
+        if (tabId !== undefined && tabId !== null) {
+          await sheets.spreadsheets.batchUpdate({
+            spreadsheetId,
+            requestBody: {
+              requests: [
+                {
+                  updateDimensionProperties: {
+                    range: { sheetId: tabId, dimension: "COLUMNS", startIndex: 4, endIndex: 5 },
+                    properties: { hiddenByUser: true },
+                    fields: "hiddenByUser",
+                  },
+                },
+              ],
+            },
+          });
+        }
+      } catch (hideErr) {
+        console.error("Gagal menyembunyikan kolom ID SCAN (non-fatal):", hideErr);
+      }
+
       // Clear old data to rewrite
       await sheets.spreadsheets.values.clear({
         spreadsheetId,
-        range: "Data Mutualan!A2:F1000",
+        range: `${TAB}!A2:F1000`,
       });
     }
 
@@ -439,8 +502,20 @@ export async function POST(req: NextRequest) {
     });
 
       if (filteredScans.length > 0) {
+        /*
+          Foto yang SUDAH dihapus pemiliknya dari spreadsheet tidak ditulis ulang.
+
+          Tanpa saringan ini tombol Export ulang jadi pintu belakang: baris yang
+          dihapus dengan sengaja muncul kembali, dan karena barisnya ada lagi jalur
+          sinkron akan menyimpulkan fotonya "dipulihkan" lalu menampilkannya lagi di
+          web. Penghapusannya harus bertahan sampai pemiliknya sendiri menekan
+          Pulihkan.
+        */
+        const hiddenIds = await listHiddenScanIds(myId);
+        const visibleScans = filteredScans.filter((s) => !hiddenIds.has(String(s.id)));
+
         // 1. Generate filenames for all scans
-        const scanData = filteredScans.map(scan => {
+        const scanData = visibleScans.map(scan => {
           const scanner = userMap.get(scan.scanner_id);
           const scanned = userMap.get(scan.scanned_id);
           const cleanScanner = (scanner?.full_name || "Scanner").replace(/[^a-zA-Z0-9]/g, "_");
@@ -491,27 +566,31 @@ export async function POST(req: NextRequest) {
           const friend = userMap.get(friendId);
           const friendName = friend?.full_name || friendId;
           const ig = friend?.instagram ? `@${friend.instagram}` : "";
-          
+
           // Use Google Drive URL if found, otherwise fallback to Cloudinary
           const driveId = driveFileMap.get(scan.fileName);
           const finalUrl = driveId ? `https://drive.google.com/uc?export=view&id=${driveId}` : scan.photo_url;
-          
-          const photoFormula = finalUrl ? `=IMAGE("${finalUrl}")` : "";
-          
+
           return [
             i + 1,
-            photoFormula,
+            photoCell(finalUrl || ""),
             friendName,
             ig,
+            // Pengenal baris. Ini yang dibaca /api/ospek/sheets/sync untuk tahu baris
+            // mana yang hilang, dan /api/ospek/scan untuk memperbarui baris yang sama
+            // saat fotonya diambil ulang.
+            String(scan.id),
           ];
         });
 
-        await sheets.spreadsheets.values.append({
-          spreadsheetId,
-          range: "Data Mutualan!A2",
-          valueInputOption: "USER_ENTERED",
-          requestBody: { values: rows },
-        });
+        if (rows.length > 0) {
+          await sheets.spreadsheets.values.append({
+            spreadsheetId,
+            range: `${TAB}!A2`,
+            valueInputOption: "USER_ENTERED",
+            requestBody: { values: rows },
+          });
+        }
       }
 
     return NextResponse.json({ success: true, spreadsheetUrl: spreadsheetUrlValue });

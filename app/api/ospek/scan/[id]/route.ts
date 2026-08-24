@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { supabase } from "@/lib/supabase";
 import { v2 as cloudinary } from "cloudinary";
+import {
+  clearPhotoHidden,
+  deleteMutualanRow,
+  listRegisteredSheets,
+  sheetIncludesFriend,
+} from "@/lib/ospekSheets";
 
 // Configure Cloudinary
 cloudinary.config({
@@ -67,6 +73,51 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       console.error("DB delete error:", deleteError);
       return NextResponse.json({ success: false, error: "Gagal menghapus" }, { status: 500 });
     }
+
+    /*
+      5. Bersihkan jejaknya di luar tabel scan.
+
+      Sengaja SETELAH penghapusan database, dan keduanya non-fatal. Kalau urutannya
+      dibalik lalu penghapusan database gagal, barisnya sudah lenyap dari spreadsheet
+      sementara fotonya masih ada di web — dan sinkron berikutnya akan melaporkannya
+      sebagai "dihapus dari spreadsheet", padahal tidak ada yang menghapus apa pun.
+      Dengan urutan ini, kegagalan paling buruk cuma meninggalkan baris yatim di
+      spreadsheet; sinkron hanya menengok scan yang masih ada, jadi baris itu
+      diabaikan.
+
+      Barisnya dihapus dari spreadsheet KEDUA pihak, masing-masing dengan nama teman
+      dari sudut pandangnya sendiri — di sheet si pemindai yang tertulis adalah yang
+      dipindai, dan sebaliknya.
+    */
+    const friendIds = [scan.scanner_id, scan.scanned_id];
+    const { data: people } = await supabase
+      .from("users")
+      .select("discord_id, full_name, kelas, prodi")
+      .in("discord_id", friendIds);
+    const peopleMap = new Map((people ?? []).map((u) => [u.discord_id, u]));
+
+    if (process.env.GOOGLE_REFRESH_TOKEN) {
+      const sheetsByOwner = await listRegisteredSheets(friendIds);
+      for (const [ownerId, ownedSheets] of sheetsByOwner) {
+        const friendId = ownerId === scan.scanner_id ? scan.scanned_id : scan.scanner_id;
+        const friend = peopleMap.get(friendId);
+        if (!friend) continue;
+        for (const sheet of ownedSheets) {
+          if (!sheetIncludesFriend(sheet, friend)) continue;
+          await deleteMutualanRow({
+            spreadsheetId: sheet.spreadsheetId,
+            scanId: String(scan.id),
+            friendName: friend.full_name || friendId,
+          });
+        }
+      }
+    }
+
+    // Penandanya tidak punya foreign key ke ospek_scans (lihat
+    // sql/ospek_photo_hidden.sql), jadi tidak ada cascade yang membersihkannya.
+    // Tanpa baris ini, ID scan yang sama muncul lagi nanti akan langsung
+    // tersembunyi tanpa sebab.
+    await clearPhotoHidden(String(scan.id));
 
     return NextResponse.json({ success: true });
   } catch (error) {

@@ -1213,21 +1213,62 @@ memasukkan `activeModal` ke daftar dependensinya, jadi angkanya ikut segar.
    - `prodi` → Prodi → Nama saya, "Mutualan Prodi - X (Nama)"
 4. Kalau spreadsheet dengan nama itu sudah ada, isinya **dibersihkan**
    (`A2:F1000`) lalu ditulis ulang — jadi menekan ekspor dua kali tidak
-   menghasilkan baris ganda maupun berkas ganda.
+   menghasilkan baris ganda maupun berkas ganda. Foto yang sudah ditandai
+   tersembunyi di `ospek_photo_hidden` **tidak** ditulis ulang, kalau tidak ekspor
+   ulang jadi pintu belakang yang menghidupkan kembali baris yang dihapus sengaja.
 5. Kalau belum ada, dibuat baru: baris pertama dibekukan, header
-   `NO · FOTO · NAMA LENGKAP · USN IG` diberi latar merah
+   `NO · FOTO · NAMA LENGKAP · USN IG · ID SCAN` diberi latar merah
    `{red: 0.9, green: 0.15, blue: 0.12}` dengan teks putih tebal, kolom foto
    150 px, dan seluruh baris data 150 px supaya gambarnya terlihat. Berkasnya
-   diberi izin `writer/anyone`.
+   diberi izin `writer/anyone`. Kolom E (`ID SCAN`) disembunyikan
+   (`hiddenByUser`) — isinya pengenal baris, bukan data untuk dibaca orang, tapi
+   harus tetap ada supaya barisnya masih dikenali setelah pemiliknya mengganti
+   nama di kolom C atau menyusun ulang barisnya. Spreadsheet lama ikut dinaikkan
+   ke bentuk ini saat diekspor ulang.
 6. Foto dicari di Drive **per 15 nama berkas** (query `name='…' or …`) agar
    tidak melampaui batas panjang query, tiap berkas yang ditemukan dijadikan
    publik secara paralel supaya rumus `=IMAGE(...)` bisa memuatnya, lalu sel
    foto diisi `=IMAGE("https://drive.google.com/uc?export=view&id=…")`. Kalau
    berkas Drive tidak ditemukan, ia jatuh ke URL Cloudinary.
 
-`GET /api/ospek/sheets` **tidak melakukan apa pun** — ia selalu menjawab
-`{success: true, url: null}`; komentarnya menyebut ekspor sekarang dibuat
-langsung saat diminta.
+Setiap ekspor mencatat dirinya di `ospek_user_sheets`
+(`discord_id + type + value → spreadsheet_id`, lihat `sql/ospek_user_sheets.sql`).
+`GET /api/ospek/sheets?type=…&value=…` membaca registry itu; kalau kosong — misalnya
+spreadsheet-nya dibuat sebelum registry ada — Drive ditengok dengan nama & folder
+yang sama persis seperti saat pembuatan, lalu hasilnya dicatat. Karena itu tombolnya
+berubah jadi "Buka Sheet" begitu spreadsheet-nya ada, bukan menawarkan ekspor ulang
+yang menghapus lalu menulis ulang seluruh isinya.
+
+### 3.10.1 Sinkronisasi dua arah spreadsheet ↔ web
+
+**Web → spreadsheet.** `POST /api/ospek/scan` menulis barisnya sendiri ke tiap
+spreadsheet terdaftar milik **kedua** pihak (`listRegisteredSheets`, disaring
+`sheetIncludesFriend` dengan aturan yang sama seperti penyaring ekspor). Upsert, bukan
+append: barisnya dikenali dari `ID SCAN`, jadi foto ulang menimpa baris yang sama.
+Tiap pemilik melihat *temannya* di kolom nama, jadi barisnya dihitung dari sudut
+pandang pemilik sheet-nya. `DELETE /api/ospek/scan/{id}` menghapus barisnya dari
+spreadsheet keduanya lalu membuang penanda tersembunyinya (tidak ada cascade —
+`ospek_photo_hidden.scan_id` sengaja `text` tanpa foreign key).
+
+**Spreadsheet → web.** `POST /api/ospek/sheets/sync` (dipanggil `BoardDetail` setelah
+galerinya termuat) membaca tiap spreadsheet saya dan membandingkannya dengan
+`ospek_scans`. Baris yang hilang — atau yang sel fotonya dikosongkan — ditandai di
+`ospek_photo_hidden` (`sql/ospek_photo_hidden.sql`), dan `GET /api/ospek/board/{kelas}`
+mengosongkan `photoUrl`-nya serta mengirim `photoHidden: true`, jadi ubinnya berganti
+jadi "Foto telah dihapus dari spreadsheet" dengan pilihan **Pulihkan**
+(`POST /api/ospek/scan/{id}/restore`, menulis barisnya kembali lalu mencabut
+penandanya) atau **Foto lagi dengan orang ini** (`openScanner(friendId, true)` →
+`replace: true`, menimpa mutualan yang sudah ada). Baris yang kembali sendiri
+(Ctrl+Z) memulihkan fotonya tanpa perlu menekan apa pun.
+
+Tiga hal yang menjaga sinkron ini tidak menyembunyikan foto tanpa sebab:
+`valueRenderOption: "FORMULA"` (dengan render bawaan setiap sel `=IMAGE(...)` terbaca
+kosong), `readMutualanRows` menjawab `null` bukan `[]` saat Google gagal, dan jeda
+`GRACE_MS` 2 menit supaya scan yang barisnya masih dalam perjalanan tidak dinilai.
+Penandanya **per-orang**: A menghapus barisnya di sheet A tidak menghilangkan foto itu
+dari galeri B. Kolom nama & Instagram sengaja **tidak** ditulis balik ke `users` —
+kalau ikut disinkronkan, satu orang bisa mengubah profil temannya di seluruh situs
+hanya dengan mengetik di sheet-nya sendiri.
 
 ### 3.11 Tracker tugas
 
