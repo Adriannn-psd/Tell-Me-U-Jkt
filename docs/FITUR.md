@@ -208,7 +208,7 @@ Setiap unggahan berpotensi mendarat di dua tempat, dengan peran berbeda:
 | Tujuan | Peran | Cara |
 |---|---|---|
 | **Cloudinary** | Melayani gambar ke browser | Upload langsung dari browser dengan signature dari `/api/sign-upload`, atau `upload_stream` dari server |
-| **Google Drive** | Menyimpan file asli | Hierarki bersarang Prodi → Kelas → Nama, folder dijadikan public-reader |
+| **Google Drive** | Menyimpan file asli | Satu folder bernama per fitur di bawah akar (`Karya`, `Dokumentasi`, `FOTBAR OSPEK`), lalu hierarki bersarang Prodi → Kelas → Nama di dalamnya; folder dijadikan public-reader |
 
 Aturan yang dipegang konsisten: **kegagalan Drive selalu non-fatal.** Karya
 tetap tersimpan meski backup gagal. `/api/posts` bahkan membatasi backup Drive
@@ -1179,12 +1179,32 @@ Setiap orang menunjukkan QR-nya sendiri lewat `MyQRCodeModal`, yang isinya
 3. Mengunggah pratinjau ke Cloudinary (`folder: "ospek_mutualan"`, lebar
    dibatasi 800 px, `quality: auto`). Kalau kunci Cloudinary tidak ada, ia
    jatuh ke Supabase Storage bucket `ospek_photos`.
-4. Mengunggah **asli** ke Google Drive, dan uniknya satu berkas didaftarkan ke
-   **dua induk sekaligus**
-   (`parents: [...new Set([scannerNameFolderId, scannedNameFolderId])]`) —
-   Prodi → Kelas → Nama untuk masing-masing orang. Jadi satu foto muncul di
-   folder kedua belah pihak tanpa disalin dua kali. Berkasnya lalu dibuat
-   `reader/anyone`. Semua kegagalan Drive hanya dicatat ke log.
+4. Mengunggah **asli** ke Google Drive, ke satu folder tujuan yang bersarang
+   enam tingkat dari akar `GOOGLE_DRIVE_ROOT_FOLDER_ID` ("Tell Me U Jkt WEB"):
+
+   ```
+   FOTBAR OSPEK
+     └ <prodi pemindai> / <kelas pemindai> / <nama pemindai>
+         └ <prodi yang dipindai> / <kelas yang dipindai> / foto.jpg
+   ```
+
+   `FOTBAR OSPEK` itu penting: akarnya dibagi bertiga dengan `Karya`
+   (`/api/posts`) dan `Dokumentasi` (`/api/dokumentasi`), dan dulu foto ospek
+   satu-satunya yang menaruh folder prodi **langsung di akar** — jadi nama prodi
+   berserakan di sebelah folder fitur lain sementara `FOTBAR OSPEK` yang sudah
+   dibuat tangan tetap kosong. Namanya harus sama persis (huruf besar semua)
+   karena `getOrCreateFolder` mencocokkan nama tepat.
+
+   Satu berkas, satu induk. Dulu ia dicoba didaftarkan ke **dua** induk sekaligus
+   (folder nama pemindai dan folder nama yang dipindai), tapi Google Drive tidak
+   lagi menerima itu sejak 2020 — jadi induk keduanya tidak pernah benar-benar
+   berlaku. Sudut pandang yang dipindai tetap terjangkau lewat galeri web maupun
+   spreadsheet ekspornya sendiri. Berkasnya lalu dibuat `reader/anyone`. Semua
+   kegagalan Drive hanya dicatat ke log.
+
+   Nama folder datang dari data pengguna, jadi kutip satunya di-escape sebelum
+   masuk query Drive — tanpa itu satu nama seperti "Ma'ruf" membuat query-nya
+   tidak sah, pencariannya gagal, dan folder barunya dibuat lagi setiap kali.
 5. Menyimpan `ospek_scans {scanner_id, scanned_id, photo_url}`. Pelanggaran
    keunikan diterjemahkan jadi pesan "Kalian sudah pernah mutualan!".
 6. Menambahkan baris ke Google Sheets kelas — **untuk kedua kelas** yang
@@ -1193,6 +1213,9 @@ Setiap orang menunjukkan QR-nya sendiri lewat `MyQRCodeModal`, yang isinya
 
 Nama berkasnya dibersihkan jadi `Nama_Scanner_dan_Nama_Scanned.jpg` — pola ini
 penting karena ekspor di §3.10 mencari berkas Drive **berdasarkan nama itu**.
+Pencariannya tidak menyebut folder induk sama sekali, jadi memindah-mindah sarang
+foto (seperti saat `FOTBAR OSPEK` disisipkan) tidak pernah mematikan
+`=IMAGE(...)` di spreadsheet yang sudah jadi.
 
 Setelah modal tertutup, papan peringkat dimuat ulang: `useEffect` di `/ospek`
 memasukkan `activeModal` ke daftar dependensinya, jadi angkanya ikut segar.
@@ -1207,10 +1230,27 @@ memasukkan `activeModal` ke daftar dependensinya, jadi angkanya ikut segar.
    yang terlibat ke sebuah `Map`.
 2. Menyaring sesuai `type`: `kelas` → hanya teman dengan `kelas === value`;
    `prodi` → `prodi === value` **atau** `kelas.startsWith(value)`.
-3. Menentukan folder tujuan dan nama berkas:
-   - `gabungan` → di folder root, "Ospek Mutualan - Gabungan (Nama)"
-   - `kelas` → Prodi → Kelas → Nama saya, "Mutualan Kelas - X (Nama)"
-   - `prodi` → Prodi → Nama saya, "Mutualan Prodi - X (Nama)"
+3. Menentukan folder tujuan dan nama berkas — semuanya di bawah `FOTBAR OSPEK`,
+   folder yang sama dengan tempat fotonya (§3.9), bukan langsung di akar:
+   - `gabungan` → `FOTBAR OSPEK`, "Ospek Mutualan - Gabungan (Nama)"
+   - `kelas` → `FOTBAR OSPEK` → Prodi → Kelas → Nama saya, "Mutualan Kelas - X (Nama)"
+   - `prodi` → `FOTBAR OSPEK` → Prodi → Nama saya, "Mutualan Prodi - X (Nama)"
+
+   Nama folder induknya dipegang satu tempat (`OSPEK_DRIVE_FOLDER` di
+   `lib/ospekSheets.ts`) karena dua penulis harus bersarang di folder yang sama:
+   dua literal yang beda satu huruf akan membuat dua folder bersaudara.
+3.a **Spreadsheet lama dipindah, bukan dibuat ulang.** Sebelumnya sarangnya
+   dimulai langsung dari akar, jadi `resolveTarget` juga menghitung
+   `legacyFolderId` — rantai yang sama persis tapi dari akar. Folder lamanya hanya
+   **ditengok**, tidak pernah dibuat lagi (kalau tidak, memindahkan sarangnya
+   justru menghidupkan kembali folder prodi di akar yang mau dihilangkan). Kalau
+   berkasnya ketemu di sana, ia dipindah dengan `addParents`/`removeParents`: ID-nya
+   tidak berubah, jadi tautan yang sudah disebar, baris `ospek_user_sheets`, dan
+   penanda `ospek_photo_hidden` semuanya tetap berlaku. Tanpa langkah ini setiap
+   pemilik spreadsheet lama dibuatkan yang KEDUA di lokasi baru sementara yang lama
+   berhenti diperbarui. Kalau pemindahannya gagal, yang lama tetap dipakai apa
+   adanya — berada di folder yang salah jauh lebih murah daripada dua spreadsheet
+   yang saling menua.
 4. Kalau spreadsheet dengan nama itu sudah ada, isinya **dibersihkan**
    (`A2:F1000`) lalu ditulis ulang — jadi menekan ekspor dua kali tidak
    menghasilkan baris ganda maupun berkas ganda. Foto yang sudah ditandai
@@ -1235,9 +1275,11 @@ Setiap ekspor mencatat dirinya di `ospek_user_sheets`
 (`discord_id + type + value → spreadsheet_id`, lihat `sql/ospek_user_sheets.sql`).
 `GET /api/ospek/sheets?type=…&value=…` membaca registry itu; kalau kosong — misalnya
 spreadsheet-nya dibuat sebelum registry ada — Drive ditengok dengan nama & folder
-yang sama persis seperti saat pembuatan, lalu hasilnya dicatat. Karena itu tombolnya
-berubah jadi "Buka Sheet" begitu spreadsheet-nya ada, bukan menawarkan ekspor ulang
-yang menghapus lalu menulis ulang seluruh isinya.
+yang sama persis seperti saat pembuatan, lalu **folder lamanya di akar** sebagai
+jaring terakhir (spreadsheet lama tetap di sana sampai pemiliknya menekan Export
+lagi, karena hanya POST yang memindahkannya), dan hasilnya dicatat. Karena itu
+tombolnya berubah jadi "Buka Sheet" begitu spreadsheet-nya ada, bukan menawarkan
+ekspor ulang yang menghapus lalu menulis ulang seluruh isinya.
 
 ### 3.10.1 Sinkronisasi dua arah spreadsheet ↔ web
 

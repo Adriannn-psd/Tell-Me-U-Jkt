@@ -3,8 +3,10 @@ import { auth } from "@/auth";
 import { supabase } from "@/lib/supabase";
 import { google } from "googleapis";
 import {
+  OSPEK_DRIVE_FOLDER,
   SHEET_HEADER,
   TAB,
+  escapeDriveQueryValue,
   findRegisteredSheet,
   listHiddenScanIds,
   photoCell,
@@ -28,7 +30,7 @@ const getAuthClient = () => {
 // Helper: Get or Create Google Drive Folder
 async function getOrCreateFolder(drive: any, name: string, parentId: string) {
   const res = await drive.files.list({
-    q: `mimeType='application/vnd.google-apps.folder' and name='${name.replace(/'/g, "\\'")}' and '${parentId}' in parents and trashed=false`,
+    q: `mimeType='application/vnd.google-apps.folder' and name='${escapeDriveQueryValue(name)}' and '${parentId}' in parents and trashed=false`,
     fields: "files(id, name)",
     spaces: "drive",
   });
@@ -49,7 +51,7 @@ async function getOrCreateFolder(drive: any, name: string, parentId: string) {
 // Helper: Find existing spreadsheet
 async function getFileByName(drive: any, name: string, parentId: string) {
   const res = await drive.files.list({
-    q: `mimeType='application/vnd.google-apps.spreadsheet' and name='${name.replace(/'/g, "\\'")}' and '${parentId}' in parents and trashed=false`,
+    q: `mimeType='application/vnd.google-apps.spreadsheet' and name='${escapeDriveQueryValue(name)}' and '${parentId}' in parents and trashed=false`,
     fields: "files(id, name)",
     spaces: "drive",
   });
@@ -63,7 +65,7 @@ async function getFileByName(drive: any, name: string, parentId: string) {
  *  meninggalkan folder kosong di Drive hanya karena halaman ospek dibuka. */
 async function findFolder(drive: any, name: string, parentId: string) {
   const res = await drive.files.list({
-    q: `mimeType='application/vnd.google-apps.folder' and name='${name.replace(/'/g, "\\'")}' and '${parentId}' in parents and trashed=false`,
+    q: `mimeType='application/vnd.google-apps.folder' and name='${escapeDriveQueryValue(name)}' and '${parentId}' in parents and trashed=false`,
     fields: "files(id, name)",
     spaces: "drive",
   });
@@ -79,6 +81,16 @@ async function findFolder(drive: any, name: string, parentId: string) {
  * berkasnya dihitung dua kali dengan aturan yang sedikit berbeda, GET akan
  * melaporkan "belum ada" untuk spreadsheet yang sebenarnya ada, dan POST membuat
  * yang kedua di sebelahnya.
+ *
+ * `legacyFolderId` adalah tempat spreadsheet ini DULU dibuat: rantai yang sama
+ * persis, tapi langsung dari akar Drive, sebelum semuanya dipindah ke bawah
+ * FOTBAR OSPEK. Ia hanya DITENGOK, tidak pernah dibuat — kalau tidak, memindahkan
+ * sarangnya justru menghidupkan lagi folder-folder prodi di akar yang mau
+ * dihilangkan. Yang memakainya: POST memindahkan spreadsheet lama ke tempat baru
+ * (berkas yang sama, ID yang sama, jadi tautan yang sudah disebar tetap hidup),
+ * dan GET tetap bisa menemukan spreadsheet yang belum pernah tersentuh ekspor
+ * ulang. Tanpa keduanya, pemilik spreadsheet lama akan dibuatkan yang KEDUA di
+ * lokasi baru dan barisnya berhenti bertambah di yang lama.
  */
 async function resolveTarget(
   drive: any,
@@ -91,34 +103,46 @@ async function resolveTarget(
     rootFolderId: string;
     create: boolean;
   }
-): Promise<{ sheetName: string; folderId: string | null }> {
-  const step = async (name: string, parentId: string | null) => {
-    if (!parentId) return null;
-    return opts.create
-      ? await getOrCreateFolder(drive, name, parentId)
-      : await findFolder(drive, name, parentId);
+): Promise<{ sheetName: string; folderId: string | null; legacyFolderId: string | null }> {
+  const walk = async (
+    names: string[],
+    parentId: string | null,
+    create: boolean
+  ): Promise<string | null> => {
+    let id = parentId;
+    for (const name of names) {
+      if (!id) return null;
+      id = create
+        ? await getOrCreateFolder(drive, name, id)
+        : await findFolder(drive, name, id);
+    }
+    return id;
   };
 
+  const base = await walk([OSPEK_DRIVE_FOLDER], opts.rootFolderId, opts.create);
+
   if (opts.type === "kelas") {
-    const prodiFolder = await step(opts.scannedProdi, opts.rootFolderId);
-    const kelasFolder = await step(opts.scannedKelas, prodiFolder);
+    const chain = [opts.scannedProdi, opts.scannedKelas, opts.myName];
     return {
       sheetName: `Mutualan Kelas - ${opts.value} (${opts.myName})`,
-      folderId: await step(opts.myName, kelasFolder),
+      folderId: await walk(chain, base, opts.create),
+      legacyFolderId: await walk(chain, opts.rootFolderId, false),
     };
   }
 
   if (opts.type === "prodi") {
-    const prodiFolder = await step(opts.scannedProdi, opts.rootFolderId);
+    const chain = [opts.scannedProdi, opts.myName];
     return {
       sheetName: `Mutualan Prodi - ${opts.value} (${opts.myName})`,
-      folderId: await step(opts.myName, prodiFolder),
+      folderId: await walk(chain, base, opts.create),
+      legacyFolderId: await walk(chain, opts.rootFolderId, false),
     };
   }
 
   return {
     sheetName: `Ospek Mutualan - Gabungan (${opts.myName})`,
-    folderId: opts.rootFolderId,
+    folderId: base,
+    legacyFolderId: opts.rootFolderId,
   };
 }
 
@@ -218,7 +242,21 @@ export async function GET(req: NextRequest) {
       ? await getFileByName(drive, target.sheetName, target.folderId)
       : null;
 
-    if (!spreadsheetId) {
+    /*
+      Belum ada di tempat baru? Tengok tempat lamanya di akar.
+
+      Spreadsheet yang dibuat sebelum semuanya dipindah ke bawah FOTBAR OSPEK masih
+      duduk di sana sampai pemiliknya menekan Export lagi (POST-lah yang
+      memindahkannya). Tanpa jaring ini tombolnya berbunyi "Export ke Sheets" lagi
+      untuk spreadsheet yang jelas-jelas ada.
+    */
+    const legacyId =
+      !spreadsheetId && target.legacyFolderId && target.legacyFolderId !== target.folderId
+        ? await getFileByName(drive, target.sheetName, target.legacyFolderId)
+        : null;
+
+    const foundId = spreadsheetId || legacyId;
+    if (!foundId) {
       return NextResponse.json({ success: true, url: null });
     }
 
@@ -226,10 +264,10 @@ export async function GET(req: NextRequest) {
       discordId: myId,
       type,
       value,
-      spreadsheetId,
+      spreadsheetId: foundId,
       spreadsheetName: target.sheetName,
     });
-    return NextResponse.json({ success: true, url: spreadsheetUrl(spreadsheetId) });
+    return NextResponse.json({ success: true, url: spreadsheetUrl(foundId) });
   } catch (error) {
     console.error("Sheets GET error:", error);
     // Tombolnya tinggal jatuh ke mode "Export ke Sheets"; jangan sampai satu
@@ -334,6 +372,38 @@ export async function POST(req: NextRequest) {
     // 3. Check if sheet already exists
     let spreadsheetId = await getFileByName(drive, sheetName, targetFolderId);
     let spreadsheetUrlValue = "";
+
+    /*
+      3.0. Pindahkan spreadsheet lama, jangan buat yang kedua.
+
+      Sebelum ini spreadsheet ekspor bersarang langsung dari akar Drive
+      (akar → Prodi → Kelas → Nama), sementara sekarang semuanya di bawah
+      FOTBAR OSPEK. Mengubah sarangnya saja berarti setiap pemilik spreadsheet lama
+      dibuatkan yang BARU di lokasi baru: yang lama berhenti diperbarui padahal
+      tautannya sudah disebar ke teman-temannya, dan `ospek_user_sheets` menunjuk
+      salah satu dari keduanya tergantung mana yang lebih dulu ditemukan.
+
+      Jadi berkasnya dipindah — ID-nya tidak berubah, jadi semua tautan yang sudah
+      ada, baris registry, dan penanda `ospek_photo_hidden` tetap berlaku. Kalau
+      pemindahannya gagal, yang lama tetap dipakai apa adanya: berada di folder yang
+      salah jauh lebih murah daripada dua spreadsheet yang saling menua.
+    */
+    if (!spreadsheetId && target.legacyFolderId && target.legacyFolderId !== targetFolderId) {
+      const legacyId = await getFileByName(drive, sheetName, target.legacyFolderId);
+      if (legacyId) {
+        spreadsheetId = legacyId;
+        try {
+          const info = await drive.files.get({ fileId: legacyId, fields: "parents" });
+          await drive.files.update({
+            fileId: legacyId,
+            addParents: targetFolderId,
+            removeParents: info.data.parents?.join(",") || "",
+          });
+        } catch (moveErr) {
+          console.error("Gagal memindahkan spreadsheet lama ke FOTBAR OSPEK (non-fatal):", moveErr);
+        }
+      }
+    }
 
     if (!spreadsheetId) {
       // 3.a. Create new spreadsheet
