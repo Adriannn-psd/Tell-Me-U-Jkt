@@ -4,7 +4,9 @@ import { supabase } from "@/lib/supabase";
 import { google } from "googleapis";
 import { v2 as cloudinary } from "cloudinary";
 import {
+  OSPEK_DRIVE_FOLDER,
   clearPhotoHidden,
+  escapeDriveQueryValue,
   listRegisteredSheets,
   sheetIncludesFriend,
   upsertMutualanRow,
@@ -35,28 +37,17 @@ const getDriveService = () => google.drive({ version: "v3", auth: getAuthClient(
 /**
  * Folder induk semua foto ospek di Drive.
  *
- * `GOOGLE_DRIVE_ROOT_FOLDER_ID` dipakai bersama tiga fitur — "Tell Me U Jkt WEB" —
- * dan masing-masing punya folder sendiri di dalamnya ("Karya" di /api/posts,
- * "Dokumentasi" di /api/dokumentasi). Foto ospek dulu satu-satunya yang menaruh
- * folder prodi LANGSUNG di root, jadi nama prodi berserakan di sebelah folder fitur
- * lain sementara folder FOTBAR OSPEK yang sudah dibuat tangan tetap kosong.
- *
- * Namanya harus sama persis dengan folder yang sudah ada di Drive (huruf besar
- * semua): getOrCreateFolder mencari dengan pencocokan nama tepat, jadi selisih satu
- * huruf akan membuat folder kedua di sebelahnya, bukan memakai yang itu.
+ * Nilainya dibagi dengan /api/ospek/sheets lewat lib/ospekSheets.ts: foto dan
+ * spreadsheet ekspornya harus mendarat di folder yang sama, dan dua literal yang
+ * beda satu huruf akan membuat dua folder bersaudara.
  */
-const OSPEK_PHOTOS_FOLDER = "FOTBAR OSPEK";
+const OSPEK_PHOTOS_FOLDER = OSPEK_DRIVE_FOLDER;
 
 /*
   Helper: Get or Create Google Drive Folder.
-
-  Nama folder di sini datang dari data pengguna (prodi, kelas, nama lengkap) dan
-  ditempelkan ke dalam string query Drive, jadi kutip satunya HARUS di-escape. Tanpa
-  itu satu nama seperti "Ma'ruf" membuat query-nya tidak sah: pencariannya gagal,
-  folder barunya dibuat lagi setiap kali, dan fotonya tersebar di folder kembar.
 */
 async function getOrCreateFolder(drive: any, folderName: string, parentId: string) {
-  const escaped = folderName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const escaped = escapeDriveQueryValue(folderName);
   const res = await drive.files.list({
     q: `mimeType='application/vnd.google-apps.folder' and name='${escaped}' and '${parentId}' in parents and trashed=false`,
     fields: "files(id, name)",
