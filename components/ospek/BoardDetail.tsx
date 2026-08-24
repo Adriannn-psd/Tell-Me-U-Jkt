@@ -3,12 +3,18 @@ import PhotoDetailModal from "./PhotoDetailModal";
 import { toast } from "@/lib/toast";
 import { openDeferredTab } from "@/lib/deferredTab";
 
-export default function BoardDetail({ 
-  board, 
-  onScan 
-}: { 
+export default function BoardDetail({
+  board,
+  onScan,
+  onRetake,
+}: {
   board: { id: string, name: string, count: number },
-  onScan: () => void 
+  onScan: () => void,
+  /**
+   * "Foto lagi dengan orang ini" — melompati langkah QR, karena mutualannya sudah
+   * ada dan yang diminta hanya foto pengganti.
+   */
+  onRetake: (friendId: string) => void,
 }) {
   const [scannedFriends, setScannedFriends] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -18,9 +24,38 @@ export default function BoardDetail({
   const [sheetUrl, setSheetUrl] = useState<string | null>(null);
   const [creatingSheet, setCreatingSheet] = useState(false);
 
+  /*
+    Galerinya dimuat dulu, baru spreadsheet-nya ditanya.
+
+    Sinkronnya memanggil Google sekali per spreadsheet terdaftar, jadi bisa
+    berdetik-detik. Menunggunya sebelum menampilkan apa pun berarti papan kelas
+    terasa rusak setiap kali Google lambat — padahal isi galerinya sudah ada di
+    database. Jadi: tampilkan yang sudah diketahui, lalu muat ulang HANYA kalau
+    sinkronnya memang menemukan perubahan.
+  */
   useEffect(() => {
-    fetchBoardDetail();
-    checkSheet();
+    let cancelled = false;
+
+    const run = async () => {
+      await fetchBoardDetail();
+      checkSheet();
+      try {
+        const res = await fetch("/api/ospek/sheets/sync", { method: "POST" });
+        const data = await res.json();
+        if (cancelled || !data?.success) return;
+        if ((data.hidden?.length ?? 0) > 0 || (data.restored?.length ?? 0) > 0) {
+          await fetchBoardDetail();
+        }
+      } catch {
+        // Sinkron gagal = galerinya tetap tampil apa adanya, cuma tanpa kabar
+        // terbaru dari spreadsheet.
+      }
+    };
+
+    run();
+    return () => {
+      cancelled = true;
+    };
   }, [board.id]);
 
   const fetchBoardDetail = async () => {
@@ -84,6 +119,29 @@ export default function BoardDetail({
   const handlePhotoDeleted = (id: string) => {
     setScannedFriends(prev => prev.filter(f => f.id !== id));
     setSelectedPhoto(null);
+  };
+
+  /*
+    Pemulihan tidak menutup panelnya dan tidak memuat ulang seluruh galeri: yang
+    berubah cuma satu ubin, dan memuat ulang berarti menunggu satu permintaan lagi
+    sambil menatap foto yang sudah kembali. State ubinnya dan state panel yang
+    terbuka diperbarui berbarengan — kalau hanya salah satu, panelnya masih
+    berbunyi "dihapus dari spreadsheet" di atas foto yang sudah tampil lagi.
+  */
+  const handlePhotoRestored = (id: string, photoUrl: string) => {
+    setScannedFriends(prev =>
+      prev.map(f => (f.id === id ? { ...f, photoUrl, photoHidden: false } : f))
+    );
+    setSelectedPhoto((prev: any) =>
+      prev && prev.id === id ? { ...prev, photoUrl, photoHidden: false } : prev
+    );
+  };
+
+  /** Tutup panelnya dulu, baru buka scanner — dua modal `fixed inset-0` sekaligus
+   *  akan saling menimpa. */
+  const handleRetake = (friendId: string) => {
+    setSelectedPhoto(null);
+    onRetake(friendId);
   };
 
   return (
@@ -164,10 +222,31 @@ export default function BoardDetail({
               className="flex flex-col gap-1.5 group cursor-pointer"
               onClick={() => setSelectedPhoto(friend)}
             >
-              <div 
+              <div
                 className="aspect-square rounded-2xl overflow-hidden relative border border-[var(--color-border-color)] group-hover:border-[var(--color-brand-red)] transition bg-[#1a1a1c]"
               >
-                {friend.photoUrl ? (
+                {/*
+                  Tiga keadaan, dan yang tengah itu yang baru: foto ADA di server
+                  tapi pemiliknya menghapus barisnya dari spreadsheet. Itu tidak
+                  boleh terlihat sama dengan "belum ada foto" (ubin avatar) — yang
+                  pertama punya jalan keluar berupa Pulihkan, yang kedua tidak.
+                */}
+                {friend.photoHidden ? (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[#141416] px-2 text-center">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6 text-[var(--color-text-3)]">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                      <path d="m3 3 18 18"/>
+                      <circle cx="8.5" cy="8.5" r="1.5"/>
+                      <polyline points="21 15 16 10 5 21"/>
+                    </svg>
+                    <p className="text-[9px] leading-tight font-bold text-[var(--color-text-2)]">
+                      Foto telah dihapus dari spreadsheet
+                    </p>
+                    <span className="text-[8px] font-semibold text-[var(--color-brand-red)]">
+                      Ketuk untuk pulihkan
+                    </span>
+                  </div>
+                ) : friend.photoUrl ? (
                   <img src={friend.photoUrl} alt={friend.name} className="w-full h-full object-cover" />
                 ) : (
                   <div className="absolute inset-0 opacity-20 mix-blend-overlay flex items-center justify-center" style={{ backgroundColor: ['#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6'][i % 5]}}>
@@ -232,6 +311,8 @@ export default function BoardDetail({
           photo={selectedPhoto}
           onClose={() => setSelectedPhoto(null)}
           onDeleted={handlePhotoDeleted}
+          onRestored={handlePhotoRestored}
+          onRetake={handleRetake}
         />
       )}
     </>

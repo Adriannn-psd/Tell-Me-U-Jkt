@@ -161,53 +161,312 @@ export function sheetIncludesFriend(
   return friend.prodi === sheet.value || Boolean(friend.kelas?.startsWith(sheet.value));
 }
 
+/** Nama tab data di setiap spreadsheet ekspor. */
+export const TAB = "Data Mutualan";
+
 /**
- * Tambahkan satu baris mutualan ke spreadsheet pribadi.
+ * Header spreadsheet ekspor.
  *
- * Bentuk barisnya mengikuti header yang ditulis saat spreadsheet dibuat
- * (`NO | FOTO | NAMA LENGKAP | USN IG`) — bukan bentuk enam kolom milik
- * `appendToSheet()` lama untuk sheet kelas, yang skemanya memang berbeda.
- *
- * Nomornya dihitung dari isi kolom A, bukan dari jumlah scan di database: kalau
- * pemiliknya pernah menghapus baris manual, penomoran harus ikut spreadsheet-nya,
- * bukan menciptakan lompatan.
+ * Kolom E ("ID SCAN") disembunyikan saat spreadsheet dibuat, tapi justru itu yang
+ * membuat sinkronisasi dua arah mungkin: tanpa ID di barisnya, satu-satunya
+ * pengenal adalah nama teman di kolom C — dan begitu pemiliknya mengedit nama itu
+ * (atau menyusun ulang barisnya), tidak ada lagi cara mengenali baris mana milik
+ * scan mana. Baris dari spreadsheet lama yang kolom E-nya kosong masih dikenali
+ * lewat nama, lalu ID-nya diisi belakangan oleh /api/ospek/sheets/sync.
  */
-export async function appendMutualanRow(args: {
+export const SHEET_HEADER = ["NO", "FOTO", "NAMA LENGKAP", "USN IG", "ID SCAN"];
+
+/** Sel foto: rumus IMAGE supaya gambarnya tampil DI DALAM sel, bukan jadi tautan. */
+export function photoCell(photoUrl: string): string {
+  return photoUrl ? `=IMAGE("${photoUrl}")` : "";
+}
+
+export type MutualanRow = {
+  /** Nomor baris di spreadsheet, 1-based — baris pertama data adalah 2. */
+  row: number;
+  photo: string;
+  name: string;
+  ig: string;
+  scanId: string;
+};
+
+/**
+ * Isi tab data apa adanya.
+ *
+ * `null` (bukan array kosong) kalau Google-nya gagal dijawab, dan pembedaan itu
+ * bukan gaya-gayaan: pemanggilnya menyimpulkan "foto ini sudah dihapus dari
+ * spreadsheet" dari baris yang TIDAK ada. Kalau kegagalan jaringan dikembalikan
+ * sebagai daftar kosong, satu galat Google akan menyembunyikan seluruh foto orang
+ * itu sekaligus.
+ */
+export async function readMutualanRows(spreadsheetId: string): Promise<MutualanRow[] | null> {
+  try {
+    const sheets = google.sheets({ version: "v4", auth: getSheetsAuthClient() });
+    const res = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: `${TAB}!A2:E`,
+      /*
+        WAJIB FORMULA. Sel foto isinya rumus =IMAGE(...), dan dengan render bawaan
+        (FORMATTED_VALUE) Google menjawab string kosong untuk sel gambar — jadi
+        setiap baris akan terbaca seolah fotonya baru saja dihapus orangnya.
+      */
+      valueRenderOption: "FORMULA",
+    });
+    return (res.data.values ?? []).map((r, i) => ({
+      row: i + 2,
+      photo: String(r?.[1] ?? "").trim(),
+      name: String(r?.[2] ?? "").trim(),
+      ig: String(r?.[3] ?? "").trim(),
+      scanId: String(r?.[4] ?? "").trim(),
+    }));
+  } catch (err) {
+    console.error(
+      `[ospekSheets] gagal membaca ${spreadsheetId} (non-fatal):`,
+      err instanceof Error ? err.message : err
+    );
+    return null;
+  }
+}
+
+/**
+ * Baris mana di spreadsheet yang mewakili satu scan.
+ *
+ * ID dulu, nama sebagai cadangan — dan cadangannya hanya berlaku untuk baris yang
+ * kolom E-nya masih kosong. Baris yang sudah punya ID LAIN tidak boleh dicocokkan
+ * lewat nama, walau namanya sama persis: dua orang bernama sama akan saling
+ * menimpa fotonya.
+ */
+export function findMutualanRow(
+  rows: MutualanRow[],
+  scanId: string,
+  friendName: string
+): MutualanRow | null {
+  const byId = rows.find((r) => r.scanId && r.scanId === scanId);
+  if (byId) return byId;
+  const target = friendName.trim().toLowerCase();
+  if (!target) return null;
+  return rows.find((r) => !r.scanId && r.name.toLowerCase() === target) ?? null;
+}
+
+/**
+ * Tulis satu mutualan ke spreadsheet: perbarui barisnya kalau sudah ada, tambahkan
+ * kalau belum.
+ *
+ * Sengaja upsert, bukan append murni. Satu pasang orang hanya boleh punya satu
+ * mutualan (keunikan `ospek_scans`), jadi satu teman hanya boleh punya satu baris
+ * di spreadsheet pemiliknya. Append murni akan menggandakan barisnya setiap kali
+ * jalur ini dijalankan ulang — foto ulang, pemulihan, atau sekadar percobaan
+ * kedua setelah gagal separuh jalan.
+ */
+export async function upsertMutualanRow(args: {
   spreadsheetId: string;
+  scanId: string;
   friendName: string;
   friendIg?: string | null;
   photoUrl: string;
-}): Promise<boolean> {
+}): Promise<"appended" | "updated" | "failed"> {
   try {
     const sheets = google.sheets({ version: "v4", auth: getSheetsAuthClient() });
+    const rows = await readMutualanRows(args.spreadsheetId);
+    if (rows === null) return "failed";
 
-    const existing = await sheets.spreadsheets.values.get({
-      spreadsheetId: args.spreadsheetId,
-      range: "Data Mutualan!A2:A",
-    });
-    const nextNo = (existing.data.values?.length ?? 0) + 1;
+    const ig = args.friendIg ? `@${args.friendIg}` : "";
+    const existing = findMutualanRow(rows, args.scanId, args.friendName);
+
+    if (existing) {
+      await sheets.spreadsheets.values.update({
+        spreadsheetId: args.spreadsheetId,
+        range: `${TAB}!B${existing.row}:E${existing.row}`,
+        valueInputOption: "USER_ENTERED",
+        requestBody: {
+          values: [[photoCell(args.photoUrl), args.friendName, ig, args.scanId]],
+        },
+      });
+      return "updated";
+    }
 
     await sheets.spreadsheets.values.append({
       spreadsheetId: args.spreadsheetId,
-      range: "Data Mutualan!A2",
+      range: `${TAB}!A2`,
       valueInputOption: "USER_ENTERED",
       requestBody: {
-        values: [
-          [
-            nextNo,
-            args.photoUrl ? `=IMAGE("${args.photoUrl}")` : "",
-            args.friendName,
-            args.friendIg ? `@${args.friendIg}` : "",
-          ],
+        values: [[rows.length + 1, photoCell(args.photoUrl), args.friendName, ig, args.scanId]],
+      },
+    });
+    return "appended";
+  } catch (err) {
+    console.error(
+      `[ospekSheets] gagal menulis baris ke ${args.spreadsheetId} (non-fatal):`,
+      err instanceof Error ? err.message : err
+    );
+    return "failed";
+  }
+}
+
+/** `sheetId` numerik tab data — dibutuhkan batchUpdate, yang tidak mengenal nama tab. */
+async function getTabId(spreadsheetId: string): Promise<number | null> {
+  const sheets = google.sheets({ version: "v4", auth: getSheetsAuthClient() });
+  const meta = await sheets.spreadsheets.get({
+    spreadsheetId,
+    fields: "sheets.properties(sheetId,title)",
+  });
+  const tab = meta.data.sheets?.find((s) => s.properties?.title === TAB);
+  return tab?.properties?.sheetId ?? null;
+}
+
+/**
+ * Buang baris satu scan dari spreadsheet — dipakai saat fotonya dihapus dari web.
+ *
+ * Barisnya benar-benar dihapus, bukan dikosongkan: baris kosong di tengah tabel
+ * merusak penomoran DAN membuat `values.append` berikutnya mendarat di tempat yang
+ * tidak terduga. Kolom NO ditulis ulang setelahnya supaya tidak ada lompatan angka.
+ *
+ * `true` juga kalau barisnya memang sudah tidak ada — yang diminta pemanggil adalah
+ * keadaan akhir "baris ini tidak ada di spreadsheet", bukan bukti bahwa ada yang
+ * dihapus.
+ */
+export async function deleteMutualanRow(args: {
+  spreadsheetId: string;
+  scanId: string;
+  friendName: string;
+}): Promise<boolean> {
+  try {
+    const sheets = google.sheets({ version: "v4", auth: getSheetsAuthClient() });
+    const rows = await readMutualanRows(args.spreadsheetId);
+    if (rows === null) return false;
+
+    const target = findMutualanRow(rows, args.scanId, args.friendName);
+    if (!target) return true;
+
+    const tabId = await getTabId(args.spreadsheetId);
+    if (tabId === null) return false;
+
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: args.spreadsheetId,
+      requestBody: {
+        requests: [
+          {
+            deleteDimension: {
+              range: {
+                sheetId: tabId,
+                dimension: "ROWS",
+                startIndex: target.row - 1,
+                endIndex: target.row,
+              },
+            },
+          },
         ],
       },
     });
+
+    const remaining = rows.filter((r) => r.row !== target.row);
+    if (remaining.length > 0) {
+      await sheets.spreadsheets.values.update({
+        spreadsheetId: args.spreadsheetId,
+        range: `${TAB}!A2:A${remaining.length + 1}`,
+        valueInputOption: "RAW",
+        requestBody: { values: remaining.map((_, i) => [i + 1]) },
+      });
+    }
     return true;
   } catch (err) {
     console.error(
-      `[ospekSheets] gagal append ke ${args.spreadsheetId} (non-fatal):`,
+      `[ospekSheets] gagal menghapus baris di ${args.spreadsheetId} (non-fatal):`,
       err instanceof Error ? err.message : err
     );
     return false;
   }
+}
+
+/**
+ * Isi kolom ID SCAN untuk baris-baris lama yang masih kosong.
+ *
+ * Spreadsheet yang dibuat sebelum kolom E ada hanya bisa dicocokkan lewat nama, dan
+ * pencocokan nama akan hilang begitu pemiliknya mengedit nama itu. Sekali ID-nya
+ * tertulis, baris itu aman selamanya — jadi jalur sinkron memperbaiki datanya
+ * sendiri sambil jalan, sekali per baris, dalam satu panggilan.
+ */
+export async function backfillScanIds(
+  spreadsheetId: string,
+  entries: { row: number; scanId: string }[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  try {
+    const sheets = google.sheets({ version: "v4", auth: getSheetsAuthClient() });
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId,
+      requestBody: {
+        valueInputOption: "RAW",
+        data: entries.map((e) => ({
+          range: `${TAB}!E${e.row}`,
+          values: [[e.scanId]],
+        })),
+      },
+    });
+  } catch (err) {
+    console.error(
+      `[ospekSheets] gagal menulis ID scan ke ${spreadsheetId} (non-fatal):`,
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+/*
+  ── Foto yang dihapus DARI SPREADSHEET ──────────────────────────────────────────
+
+  Menghapus baris (atau sel fotonya) di spreadsheet berarti "aku tidak mau foto ini
+  tampil", dan itu ditandai di `ospek_photo_hidden`, BUKAN dengan menghapus
+  `ospek_scans.photo_url`. Alasannya satu: harus ada tombol "Pulihkan". Begitu
+  URL-nya dibuang, pemulihan hanya bisa berarti foto ulang, dan mutualannya sendiri
+  ikut hilang padahal kejadiannya nyata.
+
+  Penandanya per-orang. Dua orang berbagi satu scan tapi punya spreadsheet
+  masing-masing, jadi A menghapus barisnya di sheet A tidak boleh menghilangkan
+  foto itu dari galeri B.
+*/
+
+export async function markPhotoHidden(args: {
+  scanId: string;
+  discordId: string;
+  spreadsheetId?: string | null;
+}): Promise<void> {
+  const { error } = await supabase.from("ospek_photo_hidden").upsert(
+    {
+      scan_id: args.scanId,
+      discord_id: args.discordId,
+      spreadsheet_id: args.spreadsheetId ?? null,
+      hidden_at: new Date().toISOString(),
+    },
+    { onConflict: "scan_id,discord_id" }
+  );
+  if (error) {
+    if (isMissingTable(error)) warnMissingTable("markPhotoHidden");
+    else console.error("[ospekSheets] gagal menandai foto tersembunyi:", error.message);
+  }
+}
+
+/** Tanpa `discordId` = untuk semua pihak — dipakai saat fotonya diganti yang baru. */
+export async function clearPhotoHidden(scanId: string, discordId?: string): Promise<void> {
+  let q = supabase.from("ospek_photo_hidden").delete().eq("scan_id", scanId);
+  if (discordId) q = q.eq("discord_id", discordId);
+  const { error } = await q;
+  if (error) {
+    if (isMissingTable(error)) warnMissingTable("clearPhotoHidden");
+    else console.error("[ospekSheets] gagal memulihkan foto:", error.message);
+  }
+}
+
+/** Scan mana saja yang fotonya disembunyikan untuk orang ini. */
+export async function listHiddenScanIds(discordId: string): Promise<Set<string>> {
+  const { data, error } = await supabase
+    .from("ospek_photo_hidden")
+    .select("scan_id")
+    .eq("discord_id", discordId);
+
+  if (error) {
+    if (isMissingTable(error)) warnMissingTable("listHiddenScanIds");
+    else console.error("[ospekSheets] gagal membaca daftar foto tersembunyi:", error.message);
+    return new Set();
+  }
+  return new Set((data ?? []).map((r) => String(r.scan_id)));
 }
